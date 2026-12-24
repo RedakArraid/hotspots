@@ -24,6 +24,10 @@ export async function closeSession(req: FastifyRequest, reply: FastifyReply): Pr
   reply.clearCookie(COOKIE, { path: '/' })
 }
 
+/** Compte d'un gérant, avec `unpaid` et `left_d`, les jours d'abonnement restants. */
+export const loadOrg = (id: number) =>
+  one(pool, 'select *, paid_until < current_date as unpaid, paid_until - current_date as left_d from orgs where id = $1', id)
+
 async function load(req: FastifyRequest): Promise<Row | undefined> {
   const t = req.cookies[COOKIE]
   return t ? one(pool, 'select u.* from sessions s join users u on u.id = s.user_id where s.token_hash = $1 and s.expires_at > now()', sha256(t)) : undefined
@@ -35,7 +39,7 @@ export async function requireOrg(req: FastifyRequest, reply: FastifyReply) {
   if (!user) return reply.redirect('/connexion')
   if (!user.org_id) return reply.redirect('/equipe')
   req.user = user
-  req.org = (await one(pool, `select *, paid_until < current_date as unpaid from orgs where id = $1`, user.org_id))!
+  req.org = (await loadOrg(user.org_id))!
 }
 
 /** Réserve une page à l'équipe de la plateforme. */
@@ -51,7 +55,7 @@ export const currentUser = load
 /** Suspendu ou impayé : on garde l'accès aux données et les tickets vendus, sans rien créer. */
 export function mustBeActive(org: Row): void {
   if (org.suspended) throw new UserError('Votre compte est suspendu. Contactez l’équipe depuis la page Aide.', 403)
-  if (org.unpaid) throw new UserError('Votre abonnement est terminé. Vos tickets déjà créés continuent de fonctionner. Renouvelez-le pour en créer d’autres.', 403)
+  if (org.unpaid) throw new UserError('Votre abonnement est terminé. Vos tickets déjà créés continuent de fonctionner. Renouvelez-le depuis la page Abonnement pour en créer d’autres.', 403)
 }
 
 const fails = new Map<string, { n: number; until: number }>()

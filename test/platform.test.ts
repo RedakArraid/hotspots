@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { after, test } from 'node:test'
-import { app, Browser, finish, many, one, pawa, pool, run, signup, telegram, tx, url } from './env.ts'
+import { app, Browser, finish, mails, many, one, pawa, pool, run, signup, telegram, tx, url } from './env.ts'
 import { RouterSim } from '../scripts/router-sim.ts'
 
 const { detectOffline } = await import('../src/agent.ts')
@@ -241,6 +241,11 @@ test('abonnement terminé : plus de création, mais les tickets vivent', async (
   assert.equal(r.status, 403)
   await router.sync()
   assert.equal((await awa.go('/app/tickets')).status, 200)
+  const slug = (await one(pool, 'select slug from routers'))!.slug
+  assert.doesNotMatch((await new Browser().go(`/p/${slug}?mac=${MAC}`)).text, /Choisissez votre ticket/)
+  const n = pawa.pages.length
+  assert.match((await new Browser().go(`/p/${slug}/acheter`, { plan: String(planId), mac: MAC })).text, /momentanément indisponible/)
+  assert.equal(pawa.pages.length, n, 'aucun paiement ne part')
 })
 
 test('toutes les pages s’affichent, et l’export est lisible', async () => {
@@ -257,11 +262,81 @@ test('toutes les pages s’affichent, et l’export est lisible', async () => {
 test('aide : demande, réponse de l’équipe', async () => {
   const { hashPassword } = await import('../src/crypto.ts')
   await run(pool, `insert into users (email, name, pass_hash, is_super) values ('equipe@exemple.ci', 'Mariam', $1, true)`, await hashPassword('motdepasse-equipe'))
+  await run(pool, `update platform set telegram_chat_id = '99'`)
   const asked = await awa.go('/app/aide', { subject: 'Ticket bloqué', body: 'Bonjour' })
+  await flushOutbox()
+  assert.ok(telegram.sent.some((m) => m.chat_id === '99' && /demande de l’aide : « Ticket bloqué »/.test(m.text)))
+  assert.ok(mails.some((m) => m.to === 'equipe@exemple.ci' && /Ticket bloqué/.test(m.text)))
   const boss = new Browser()
   assert.equal((await boss.go('/connexion', { email: 'equipe@exemple.ci', password: 'motdepasse-equipe', code: '' })).url, '/equipe')
   const id = /(\d+)$/.exec(asked.url)![1]
   await boss.go(`/equipe/aide/${id}`, { body: 'Réglé.' })
   assert.match((await awa.go(asked.url)).text, /Suivie par Mariam/)
   assert.equal((await boss.go('/equipe')).status, 200)
+})
+
+const team = async () => { const b = new Browser(); await b.go('/connexion', { email: 'equipe@exemple.ci', password: 'motdepasse-equipe', code: '' }); return b }
+
+test('abonnement : prix, paiement, prolongation et conversion des jours', async () => {
+  const { addMonths, newEnd, today } = await import('../src/billing.ts')
+  assert.equal(addMonths('2027-01-31', 1), '2027-02-28')
+  assert.equal(newEnd({ paid_until: '2027-01-21', billed: true, max_routers: 1 }, 2, 1, '2027-01-01'), '2027-02-11', '20 jours pour 1 routeur en valent 10 pour 2')
+  assert.equal(newEnd({ paid_until: '2026-01-21', billed: true, max_routers: 1 }, 1, 1, '2027-01-01'), '2027-02-01', 'terminé : repart d’aujourd’hui')
+
+  assert.match((await awa.go('/app/abonnement')).text, /pas encore ouvert pour votre pays/)
+  const boss = await team()
+  await boss.go('/equipe/plateforme/prix', { currency: 'XOF', price: '3500', free: '2' })
+  await boss.go('/equipe/plateforme/encaissement', { provider: 'pawapay', live: '1', token: 'cle-valable' })
+  assert.match((await awa.go('/app/abonnement?routeurs=2')).text, /12 mois : 70.000 F/)
+  const r = await awa.go('/app/abonnement', { routers: '2', months: '3' })
+  assert.match(r.url, /^https:\/\/sandbox\.paywith/)
+  const id = pawa.pages.at(-1).depositId
+  assert.equal(pawa.pages.at(-1).amountDetails.amount, '21000')
+  const key = (await one(pool, 'select webhook_key from platform'))!.webhook_key
+  const callback = () => fetch(`${url}/notifications/${key}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ depositId: id }) })
+  await callback()
+  assert.match((await awa.go(`/app/abonnement/${id}`)).text, /En attente/)
+  pawa.deposits.set(id, { depositId: id, status: 'COMPLETED', amount: '21000', currency: 'XOF' })
+  await run(pool, 'update bills set checked_at = null')
+  await Promise.all([callback(), callback()])
+  const org = (await one(pool, `select * from orgs where name like '%script%'`))!
+  assert.deepEqual([org.paid_until, org.max_routers, org.billed], [addMonths(today(), 3), 2, true])
+  assert.match((await awa.go('/app/abonnement')).text, /Prolonger/)
+  const other = await signup('curieux@exemple.ci')
+  assert.equal((await other.go(`/app/abonnement/${id}`)).status, 404)
+})
+
+test('rappels d’abonnement : un seul message par étape', async () => {
+  const { remind } = await import('../src/billing.ts')
+  await run(pool, `update orgs set paid_until = null`)
+  // Une heure ouvrable, quelle que soit l'heure du test.
+  const zone = (await one(pool, `select name from pg_timezone_names where name like 'Etc/GMT%' and extract(hour from now() at time zone name) = 12 limit 1`))!.name
+  await run(pool, `update orgs set paid_until = current_date + 3, telegram_chat_id = '42', timezone = $1 where name like '%script%'`, zone)
+  assert.deepEqual([await tx(remind), await tx(remind)], [1, 0])
+  await run(pool, `update orgs set paid_until = current_date - 1 where name like '%script%'`)
+  assert.equal(await tx(remind), 1)
+  await flushOutbox()
+  assert.match(telegram.sent.at(-1)!.text, /Votre abonnement est terminé/)
+  assert.ok(mails.some((m) => m.to === 'awa@exemple.ci' && /dans 3 jours/.test(m.text)))
+})
+
+test('mot de passe oublié : lien par e-mail, même réponse pour une adresse inconnue', async () => {
+  const b = new Browser()
+  const unknown = await b.go('/mot-de-passe-oublie', { email: 'personne@exemple.ci' })
+  const known = await b.go('/mot-de-passe-oublie', { email: 'benin@exemple.bj' })
+  assert.equal(known.text, unknown.text)
+  for (let i = 0; i < 40 && !mails.some((m) => m.to === 'benin@exemple.bj'); i++) await new Promise((r) => setTimeout(r, 50))
+  const path = /\/mot-de-passe\/[\w-]+/.exec(mails.findLast((m) => m.to === 'benin@exemple.bj')!.text)![0]
+  await b.go(path, { password: 'nouveau-motdepasse' })
+  assert.equal((await b.go(path)).status, 404, 'le lien ne sert qu’une fois')
+  assert.equal((await b.go('/connexion', { email: 'benin@exemple.bj', password: 'nouveau-motdepasse', code: '' })).url, '/app')
+})
+
+test('pages légales : informations manquantes signalées, puis remplies', async () => {
+  const b = new Browser()
+  assert.match((await b.go('/mentions-legales')).text, /à compléter : adresse du siège/)
+  await (await team()).go('/equipe/plateforme/societe', { name: 'Essai SARL', address: '<b>Cocody' })
+  const page = (await b.go('/mentions-legales')).text
+  assert.ok(page.includes('Essai SARL') && !page.includes('<b>Cocody'))
+  for (const p of ['/conditions', '/confidentialite']) assert.equal((await b.go(p)).status, 200)
 })

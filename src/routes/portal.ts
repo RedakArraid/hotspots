@@ -6,7 +6,8 @@ import { duration, money, plural, speed } from '../format.ts'
 import { html, type Raw } from '../html.ts'
 import { body, found, id, query } from '../input.ts'
 import { shell } from '../layout.ts'
-import { throttle } from '../auth.ts'
+import { loadOrg, throttle } from '../auth.ts'
+import { refreshBill } from '../billing.ts'
 import { canSellOnline, refreshPayment, startPayment } from '../payments.ts'
 import { demoResults } from '../pay/demo.ts'
 
@@ -15,10 +16,10 @@ const cleanMac = (s: unknown) => (/^([0-9A-F]{2}:){5}[0-9A-F]{2}$/i.test(String(
 
 const bySlug = async (slug: string) => {
   const r = found(await one(pool, 'select * from routers where slug = $1 and deleted_at is null', slug))
-  return { router: r, org: (await one(pool, 'select * from orgs where id = $1', r.org_id))! }
+  return { router: r, org: (await loadOrg(r.org_id))! }
 }
 const client = (title: string, org: Row, content: Raw) => shell(title, html`<main id="main" class="portal"><p class="brand">${org.name}</p>${content}
-  ${org.phone ? html`<p class="muted">Besoin d’aide ? <a href="tel:+${org.phone}">+${org.phone}</a></p>` : ''}</main>`, 'client')
+  ${org.phone ? html`<p class="muted">Besoin d’aide ? <a href="tel:+${org.phone}">+${org.phone}</a></p>` : ''}<p class="legal"><a href="/confidentialite">Confidentialité</a></p></main>`, 'client')
 
 /** Page publique vue par l'internaute, ouverte depuis la page de connexion du routeur. */
 export default async function (app: FastifyInstance) {
@@ -89,20 +90,23 @@ export default async function (app: FastifyInstance) {
     const ref = String((req.body as any)?.depositId ?? '')
     const known = UUID.test(ref) && await one(pool, 'select p.id from payments p join orgs o on o.id = p.org_id where p.id = $1 and o.webhook_key = $2', ref, (req.params as any).key)
     if (known) await refreshPayment(ref)
+    else if (UUID.test(ref) && await one(pool, 'select b.id from bills b, platform p where b.id = $1 and p.webhook_key = $2', ref, (req.params as any).key)) await refreshBill(ref)
     return reply.send({ ok: true })
   })
 
   if (config.testPayments) {
     app.get('/paiement-fictif/:id', async (req, reply) => {
-      const { p, org } = await payment((req.params as any).id)
-      if (p.provider !== 'demo') throw new UserError('Page introuvable.', 404)
+      const ref = String((req.params as any).id)
+      const p = UUID.test(ref) && await one(pool, `select org_id, amount from payments where id = $1 and provider = 'demo' union all select org_id, amount from bills where id = $1 and provider = 'demo'`, ref)
+      if (!p) throw new UserError('Page introuvable.', 404)
+      const org = (await loadOrg(p.org_id))!
       return reply.type('text/html').send(client('Paiement fictif', org, html`<h1>Paiement fictif</h1><p>${money(p.amount, org as any)}. Rien n’est débité.</p><form method="post" class="btns"><button class="btn" name="result" value="paid">Accepter</button><button class="btn quiet" name="result" value="failed">Refuser</button></form>`))
     })
     app.post('/paiement-fictif/:id', async (req, reply) => {
       const ref = String((req.params as any).id)
       if (!UUID.test(ref)) throw new UserError('Page introuvable.', 404)
       demoResults.set(ref, body(req).result === 'paid' ? 'paid' : 'failed')
-      return reply.redirect(`/achat/${ref}`, 303)
+      return reply.redirect(await one(pool, 'select 1 from bills where id = $1', ref) ? `/app/abonnement/${ref}` : `/achat/${ref}`, 303)
     })
   }
 }

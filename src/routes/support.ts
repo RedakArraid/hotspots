@@ -1,5 +1,5 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify'
-import { log, notify } from '../audit.ts'
+import { log, notify, notifyTeam } from '../audit.ts'
 import { requireOrg, requireTeam } from '../auth.ts'
 import { config } from '../config.ts'
 import { countries } from '../countries.ts'
@@ -32,6 +32,7 @@ export default async function (app: FastifyInstance) {
     const s = await tx(async (db) => {
       const row = (await one(db, 'insert into support_requests (org_id, subject) values ($1, $2) returning id', req.org.id, text(b, 'subject', 'Sujet', 100)))!
       await run(db, 'insert into support_messages (request_id, from_team, author, body) values ($1, false, $2, $3)', row.id, req.user.name, text(b, 'body', 'Message', 4000))
+      await notifyTeam(db, 'Demande d’aide', `🆘 ${req.org.name} demande de l’aide : « ${text(b, 'subject', 'Sujet', 100)} ». ${config.publicUrl}/equipe/aide/${row.id}`)
       return row
     })
     return reply.redirect(`/app/aide/${s.id}`)
@@ -46,6 +47,7 @@ export default async function (app: FastifyInstance) {
     const s = await get(req)
     await run(pool, 'insert into support_messages (request_id, from_team, author, body) values ($1, false, $2, $3)', s.id, req.user.name, text(body(req), 'body', 'Message', 4000))
     await run(pool, `update support_requests set status = 'open', updated_at = now() where id = $1`, s.id)
+    await notifyTeam(pool, 'Réponse d’un gérant', `💬 ${req.org.name} a écrit dans « ${s.subject} ». ${config.publicUrl}/equipe/aide/${s.id}`)
     return reply.redirect(`/app/aide/${s.id}`)
   })
   app.post('/app/aide/:id/terminer', async (req, reply) => {
@@ -109,7 +111,7 @@ export async function team(app: FastifyInstance) {
     await tx(async (db) => {
       await run(db, 'insert into support_messages (request_id, from_team, author, body) values ($1, true, $2, $3)', s.id, req.user.name, text(body(req), 'body', 'Réponse', 4000))
       await run(db, `update support_requests set status = 'answered', assigned_to = $2, updated_at = now() where id = $1`, s.id, req.user.id)
-      await notify(db, s.org_id, `💬 L’équipe a répondu à « ${s.subject} ». ${config.publicUrl}/app/aide/${s.id}`)
+      await notify(db, s.org_id, `💬 L’équipe a répondu à « ${s.subject} ». ${config.publicUrl}/app/aide/${s.id}`, 'Réponse à votre demande')
     })
     flash(reply, 'Réponse envoyée.')
     return reply.redirect('/equipe/aide')

@@ -6,6 +6,12 @@
 2. Copiez le jeton dans `TELEGRAM_BOT_TOKEN` du fichier `.env`, puis `docker compose up -d`.
 3. Chaque gérant relie son téléphone depuis Réglages, Alertes Telegram.
 
+L'équipe relie le sien depuis Plateforme, Alertes de l'équipe : demandes d'aide, nouveaux comptes et abonnements payés.
+
+## E-mails
+
+Ils servent au mot de passe oublié, aux rappels d'abonnement et aux demandes d'aide. Dans `.env`, remplissez `SMTP_URL` et `MAIL_FROM` avec les accès de votre fournisseur d'e-mail, puis relancez. Sans eux, l'équipe crée à la main les liens de nouveau mot de passe.
+
 ## Paiement en ligne avec pawaPay
 
 Chaque gérant utilise son propre compte marchand pawaPay. La plateforme demande un paiement et vérifie son état, mais l'argent va directement au gérant.

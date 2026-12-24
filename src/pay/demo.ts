@@ -12,7 +12,7 @@ export const demo: Provider = {
     const result = demoResults.get(id)
     if (result === 'failed') return { state: 'failed', detail: 'Refusé pendant l’essai' }
     if (result !== 'paid') return { state: 'pending' }
-    const p = (await one(pool, 'select amount, currency from payments where id = $1', id))!
+    const p = (await one(pool, 'select amount, currency from payments where id = $1 union all select amount, currency from bills where id = $1', id))!
     return { state: 'paid', amount: p.amount, currency: p.currency, last4: '0000', ref: 'essai' }
   },
   async verify() { return true },

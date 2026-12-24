@@ -7,7 +7,7 @@ import { UserError } from './errors.ts'
 import { money } from './format.ts'
 import { demo } from './pay/demo.ts'
 import { pawapay } from './pay/pawapay.ts'
-import type { Account, Provider } from './pay/provider.ts'
+import type { Account, PayState, Provider } from './pay/provider.ts'
 import { createPaidTicket } from './tickets.ts'
 
 export const providers: Record<string, Provider> = { pawapay, ...(config.testPayments && { demo }) }
@@ -16,10 +16,25 @@ export function providersFor(country: string): string[] {
   return [...(countries[country]?.providers ?? []), 'demo'].filter((p) => providers[p])
 }
 
-const account = (org: Row): Account => ({ token: org.pay_token_enc ? open(org.pay_token_enc) : '', live: org.pay_live })
+export const account = (r: Row): Account => ({ token: r.pay_token_enc ? open(r.pay_token_enc) : '', live: r.pay_live })
 
+/** Un compte suspendu ou dont l'abonnement est terminé ne vend plus en ligne. */
 export const canSellOnline = (org: Row, router: Row) =>
-  org.online_enabled && providers[org.pay_provider] && !org.suspended && router.state === 'online'
+  org.online_enabled && providers[org.pay_provider] && !org.suspended && !org.unpaid && router.state === 'online'
+
+export type Verdict = { status: 'paid' | 'pending'; detail?: null } | { status: 'failed' | 'abandoned' | 'review'; detail: string | null }
+
+/** Ce que la réponse du prestataire change pour un paiement ou un abonnement enregistré. */
+export function judge(s: PayState, cur: Row): Verdict {
+  const ageS = (Date.now() - cur.created_at.getTime()) / 1000
+  if (s.state === 'failed') return { status: 'failed', detail: s.detail.slice(0, 300) }
+  if (s.state === 'unknown') return ageS > 20 * 60 ? { status: 'abandoned', detail: null } : { status: 'pending' }
+  if (s.state === 'pending') return ageS > 3 * 86400 ? { status: 'review', detail: 'Toujours en attente chez le prestataire' } : { status: 'pending' }
+  if (s.amount !== cur.amount || s.currency !== cur.currency) {
+    return { status: 'review', detail: `Reçu ${s.amount} ${s.currency} au lieu de ${cur.amount} ${cur.currency}` }
+  }
+  return { status: 'paid' }
+}
 
 export async function startPayment(org: Row, router: Row, plan: Row, mac: string | null): Promise<string> {
   if (!canSellOnline(org, router)) throw new UserError('L’achat en ligne est momentanément indisponible ici.')
@@ -55,15 +70,11 @@ export async function refreshPayment(id: string, minAgeS = 0): Promise<Row | und
   return tx(async (db) => {
     const cur = (await one(db, 'select * from payments where id = $1 for update', id))!
     if (cur.status === 'paid') return cur
-    const set = async (status: string, detail: string | null = null) =>
-      (await one(db, 'update payments set status = $2, detail = $3 where id = $1 returning *', id, status, detail))!
-    const ageS = (Date.now() - cur.created_at.getTime()) / 1000
-    if (s.state === 'failed') return set('failed', s.detail.slice(0, 300))
-    if (s.state === 'unknown') return ageS > 20 * 60 ? set('abandoned') : cur
-    if (s.state === 'pending') return ageS > 3 * 86400 ? set('review', 'Toujours en attente chez le prestataire') : cur
-    if (s.amount !== cur.amount || s.currency !== cur.currency) {
-      if (cur.status !== 'review') await notify(db, org.id, '⚠️ Un paiement en ligne a un montant différent du prix du ticket. Voir la page Vente en ligne.')
-      return set('review', `Reçu ${s.amount} ${s.currency} au lieu de ${cur.amount} ${cur.currency}`)
+    const v = judge(s, cur)
+    if (v.status === 'pending') return cur
+    if (v.status !== 'paid' || s.state !== 'paid') {
+      if (v.status === 'review' && cur.status !== 'review') await notify(db, org.id, '⚠️ Un paiement en ligne est à vérifier. Voir la page Vente en ligne.')
+      return (await one(db, 'update payments set status = $2, detail = $3 where id = $1 returning *', id, v.status, v.detail ?? null))!
     }
     const paid = (await one(db, `update payments set status = 'paid', detail = null, paid_at = now(), payer_last4 = $2, provider_ref = $3
       where id = $1 returning *`, id, s.last4, s.ref))!
@@ -75,12 +86,12 @@ export async function refreshPayment(id: string, minAgeS = 0): Promise<Row | und
 }
 
 /** Rattrape les paiements dont le client a fermé la page et dont la notification s'est perdue. */
-export async function recheckPayments(): Promise<void> {
-  const due = await many(pool, `select id from payments where created_at < now() - interval '1 minute' and (
+export async function recheckPayments(table: 'payments' | 'bills' = 'payments', refresh: (id: string) => Promise<unknown> = refreshPayment): Promise<void> {
+  const due = await many(pool, `select id from ${table} where created_at < now() - interval '1 minute' and (
       (status = 'pending' and coalesce(checked_at, created_at) < now() - least(interval '1 hour', greatest(interval '1 minute', (now() - created_at) / 5)))
       or (status = 'abandoned' and created_at > now() - interval '1 day' and checked_at < now() - interval '2 hours'))
     order by checked_at nulls first limit 30`)
   for (const { id } of due) {
-    await refreshPayment(id).catch((e) => console.error(`Vérification du paiement ${id} :`, e.message))
+    await refresh(id).catch((e) => console.error(`Vérification du paiement ${id} :`, e.message))
   }
 }

@@ -29,6 +29,7 @@ const ICON: Record<string, string> = {
   plan: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3.500 2',
   online: 'M3 6h18v12H3zM3 10h18M7 15h3',
   log: 'M6 3h12v18H6zM9 8h6M9 12h6M9 16h4',
+  bill: 'M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6',
   help: 'M4 5h16v11H9l-5 4zM9 10h6',
   gear: 'M4 7h9m5 0h2M4 17h2m5 0h9M15.500 9.500a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5zM8.500 19.500a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5z',
   menu: 'M4 7h16M4 12h16M4 17h16',
@@ -45,10 +46,11 @@ const NAV: [string, string, string][] = [
   ['/app/forfaits', 'Forfaits', 'plan'],
   ['/app/en-ligne', 'Vente en ligne', 'online'],
   ['/app/journal', 'Journal', 'log'],
+  ['/app/abonnement', 'Abonnement', 'bill'],
   ['/app/aide', 'Aide', 'help'],
   ['/app/reglages', 'Réglages', 'gear'],
 ]
-const TEAM_NAV: typeof NAV = [['/equipe', 'Comptes', 'vendor'], ['/equipe/aide', 'Demandes', 'help'], ['/equipe/securite', 'Sécurité', 'gear']]
+const TEAM_NAV: typeof NAV = [['/equipe', 'Comptes', 'vendor'], ['/equipe/aide', 'Demandes', 'help'], ['/equipe/plateforme', 'Plateforme', 'plan'], ['/equipe/securite', 'Sécurité', 'gear']]
 
 export function page(req: FastifyRequest, reply: FastifyReply, title: string, content: Raw, action?: Raw): string {
   const message = req.cookies.wz_flash
@@ -76,7 +78,8 @@ export function page(req: FastifyRequest, reply: FastifyReply, title: string, co
 </nav>
 <main id="main">
   ${org?.suspended ? html`<p class="note bad">Ce compte est suspendu. Les tickets déjà vendus fonctionnent, mais vous ne pouvez pas en créer.</p>` : ''}
-  ${org?.unpaid && !org.suspended ? html`<p class="note bad">Votre abonnement est terminé. Les tickets déjà créés fonctionnent. <a href="/app/aide">Demander le renouvellement</a></p>` : ''}
+  ${org?.unpaid && !org.suspended ? html`<p class="note bad">Votre abonnement est terminé. Les tickets déjà créés fonctionnent. La vente en ligne est arrêtée. <a href="/app/abonnement">Renouveler</a></p>` : ''}
+  ${org && !org.unpaid && !org.suspended && org.left_d !== null && org.left_d <= 7 && path === '/app' ? html`<p class="note wait">Votre abonnement se termine ${org.left_d === 0 ? 'ce soir' : org.left_d === 1 ? 'demain' : `dans ${org.left_d} jours`}. <a href="/app/abonnement">Renouveler</a></p>` : ''}
   ${message ? html`<p class="note ok" role="status">${message}</p>` : ''}
   <div class="head"><h1>${title}</h1>${action ?? ''}</div>
   ${content}

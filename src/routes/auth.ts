@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify'
-import { log } from '../audit.ts'
+import { log, notifyTeam } from '../audit.ts'
 import { closeSession, currentUser, openSession, throttle } from '../auth.ts'
 import { config } from '../config.ts'
 import { countries } from '../countries.ts'
@@ -9,6 +9,8 @@ import { UserError } from '../errors.ts'
 import { html, type Raw } from '../html.ts'
 import { body, text } from '../input.ts'
 import { field, flash, options, shell } from '../layout.ts'
+import { mailReady, sendMail } from '../mail.ts'
+import { legalLinks } from './legal.ts'
 
 const dummy = hashPassword('comparaison à temps constant')
 
@@ -16,7 +18,7 @@ const gate = (title: string, content: Raw) => shell(title, html`
 <div class="gate"><aside><p class="brand">${config.appName}</p>
   <div class="stub"><strong>k7m4pqx</strong><span>24 heures · 500 F</span></div>
   <p>Vos tickets, vos vendeurs et votre caisse, site par site. Les tickets s’arrêtent à l’heure, même quand la plateforme est coupée.</p></aside>
-<main id="main"><h1>${title}</h1>${content}</main></div>`)
+<main id="main"><h1>${title}</h1>${content}${legalLinks}</main></div>`)
 
 export function checkNewPassword(p: string): string {
   if (p.length < 10) throw new UserError('Le mot de passe doit compter au moins 10 caractères.')
@@ -40,7 +42,27 @@ export default async function (app: FastifyInstance) {
         <button class="btn">Se connecter</button>
       </form>
       ${config.signup ? html`<p>Pas encore de compte ? <a href="/inscription">Créer un compte</a></p>` : ''}
-      <p class="muted">Mot de passe oublié ? Demandez un lien à l’équipe${config.supportContact ? ` : ${config.supportContact}` : ''}.</p>`))
+      <p><a href="/mot-de-passe-oublie">Mot de passe oublié ?</a></p>`))
+  })
+
+  app.get('/mot-de-passe-oublie', async (_req, reply) => reply.type('text/html').send(gate('Mot de passe oublié', mailReady ? html`
+      <form method="post" class="form">${field('Adresse e-mail', html`<input name="email" type="email" autocomplete="username" required maxlength="200">`, 'Celle de votre compte. Vous y recevrez un lien valable une heure.')}
+      <button class="btn">Recevoir le lien</button></form><p><a href="/connexion">Revenir à la connexion</a></p>`
+    : html`<p>Demandez un lien à l’équipe${config.supportContact ? ` : ${config.supportContact}` : ''}. Elle vérifiera que la demande vient bien de vous.</p><p><a href="/connexion">Revenir à la connexion</a></p>`)))
+
+  app.post('/mot-de-passe-oublie', { config: { rateLimit: { max: 6, timeWindow: '1 hour' } } }, async (req, reply) => {
+    const email = text(body(req), 'email', 'Adresse e-mail', 200).toLowerCase()
+    if (mailReady) {
+      const t = token()
+      const u = await one(pool, `insert into password_resets (token_hash, user_id, expires_at)
+        select $1, id, now() + interval '1 hour' from users u where email = $2
+          and (select count(*) from password_resets r where r.user_id = u.id and expires_at > now()) < 5 returning user_id`, sha256(t), email)
+      // Envoyé sans attendre : la durée de la réponse ne doit pas dire si le compte existe.
+      if (u) sendMail(email, 'Votre nouveau mot de passe', `Bonjour,\n\nOuvrez ce lien pour choisir un nouveau mot de passe. Il sert une fois et expire dans une heure :\n${config.publicUrl}/mot-de-passe/${t}\n\nSi vous n’avez rien demandé, ignorez ce message : votre mot de passe ne change pas.`)
+        .catch((e) => console.error('E-mail de mot de passe non envoyé :', e.message))
+    }
+    return reply.type('text/html').send(gate('Regardez vos e-mails', html`<p>Si un compte existe avec cette adresse, un lien vient de lui être envoyé. Pensez à regarder les indésirables.</p>
+      <p>Rien reçu après dix minutes ? Contactez l’équipe${config.supportContact ? ` : ${config.supportContact}` : ''}.</p><p><a href="/connexion">Revenir à la connexion</a></p>`))
   })
 
   app.post('/connexion', async (req, reply) => {
@@ -81,6 +103,7 @@ export default async function (app: FastifyInstance) {
         ${field('Votre nom', html`<input name="name" autocomplete="name" required maxlength="80">`)}
         ${field('Adresse e-mail', html`<input name="email" type="email" autocomplete="username" required maxlength="200">`)}
         ${field('Mot de passe', html`<input name="password" type="password" autocomplete="new-password" minlength="10" required>`, '10 caractères au moins.')}
+        <label class="check"><input type="checkbox" name="terms" value="1" required><span>J’accepte les <a href="/conditions" target="_blank">conditions</a> et j’ai lu la page <a href="/confidentialite" target="_blank">confidentialité</a>.</span></label>
         <button class="btn">Créer mon compte</button>
       </form>
       <p>Déjà inscrit ? <a href="/connexion">Se connecter</a></p>`))
@@ -92,17 +115,19 @@ export default async function (app: FastifyInstance) {
     const country = String(b.country)
     const def = Object.hasOwn(countries, country) ? countries[country] : undefined
     if (!def) throw new UserError('Choisissez un pays dans la liste.')
+    if (b.terms !== '1') throw new UserError('Acceptez les conditions pour créer un compte.')
     const email = text(b, 'email', 'Adresse e-mail', 200).toLowerCase()
     if (!/^\S+@\S+\.\S+$/.test(email)) throw new UserError('Cette adresse e-mail n’est pas valable.')
     const hash = await hashPassword(checkNewPassword(String(b.password ?? '')))
     const userId = await tx(async (db) => {
       if (await one(db, 'select 1 from users where email = $1', email)) throw new UserError('Un compte existe déjà avec cette adresse. Connectez-vous.')
-      const org = (await one(db, `insert into orgs (name, country, currency, decimals, timezone, webhook_key, paid_until)
-        values ($1, $2, $3, $4, $5, $6, case when $7::int > 0 then current_date + $7::int end) returning id`,
+      const org = (await one(db, `insert into orgs (name, country, currency, decimals, timezone, webhook_key, terms_at, paid_until)
+        values ($1, $2, $3, $4, $5, $6, now(), case when $7::int > 0 then current_date + $7::int end) returning id`,
       text(b, 'org', 'Nom de votre activité', 80), country, def.currency, def.decimals, def.timezone, token(18), config.trialDays))!
       const user = (await one(db, 'insert into users (org_id, email, name, pass_hash) values ($1, $2, $3, $4) returning id',
         org.id, email, text(b, 'name', 'Votre nom', 80), hash))!
       await log(db, org.id, email, 'Compte créé.')
+      await notifyTeam(db, 'Nouveau compte', `🆕 Nouveau compte : « ${b.org} », ${def.name}. ${config.publicUrl}/equipe/comptes/${org.id}`)
       return user.id
     })
     await openSession(reply, userId)
@@ -124,7 +149,7 @@ export default async function (app: FastifyInstance) {
       if (!r) throw new UserError('Ce lien n’est plus valable. Demandez-en un nouveau.', 404)
       const u = (await one(db, 'update users set pass_hash = $2 where id = $1 returning *', r.user_id, hash))!
       await run(db, 'delete from sessions where user_id = $1', r.user_id)
-      await log(db, u.org_id, u.email, 'Mot de passe changé avec un lien de l’équipe.')
+      await log(db, u.org_id, u.email, 'Mot de passe changé avec un lien.')
     })
     flash(reply, 'Mot de passe enregistré. Connectez-vous.')
     return reply.redirect('/connexion')

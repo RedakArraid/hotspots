@@ -23,6 +23,11 @@ export const config = {
   testPayments: process.env.ALLOW_TEST_PAYMENTS === '1',
   telegramToken: process.env.TELEGRAM_BOT_TOKEN || '',
   telegramApi: process.env.TELEGRAM_API || 'https://api.telegram.org',
+  /** Envoi des e-mails, par exemple smtps://utilisateur:motdepasse@smtp.exemple.com. */
+  smtpUrl: process.env.SMTP_URL || '',
+  mailFrom: process.env.MAIL_FROM || '',
+  /** Durée de conservation des adresses MAC et des 4 derniers chiffres des payeurs. */
+  keepMonths: Number(process.env.KEEP_MONTHS || 12),
   /** Sans nouvelle depuis ce délai, un routeur est déclaré hors ligne. */
   offlineAfterS: Number(process.env.OFFLINE_AFTER_S || 180),
   supportContact: process.env.SUPPORT_CONTACT || '',
@@ -33,5 +38,7 @@ export const config = {
     live: process.env.PAWAPAY_LIVE_API || 'https://api.pawapay.io',
   },
 }
+
+if (config.smtpUrl && !config.mailFrom) throw new Error('MAIL_FROM est obligatoire avec SMTP_URL')
 
 export const secure = config.publicUrl.startsWith('https://')
