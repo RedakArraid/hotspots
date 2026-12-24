@@ -9,12 +9,13 @@ import { duration, plural, roughly, when } from '../format.ts'
 import { html, raw } from '../html.ts'
 import { body, found, id, mac, query, text } from '../input.ts'
 import { badge, empty, field, flash, options, page } from '../layout.ts'
+import { giveBack } from '../credit.ts'
 import { AGENT_VERSION, push, pushAll } from '../ops.ts'
 import { installCommand } from '../routeros.ts'
 import { stateBadge } from './dashboard.ts'
 
 const get = async (req: FastifyRequest) => found(await one(pool,
-  'select * from routers where id = $1 and org_id = $2 and deleted_at is null', id((req.params as { id: string }).id), req.org.id))
+  'select * from routers where id = $1 and org_id = $2 and deleted_at is null and ($3::bigint[] is null or id = any($3))', id((req.params as { id: string }).id), req.org.id, req.scope))
 
 const PORTS = Array.from({ length: 13 }, (_, i) => `ether${i + 1}`)
 
@@ -46,7 +47,7 @@ export default async function (app: FastifyInstance) {
   app.addHook('preHandler', requireOrg)
 
   app.get('/app/routeurs', async (req, reply) => {
-    const list = await many(pool, 'select * from routers where org_id = $1 and deleted_at is null order by name', req.org.id)
+    const list = await many(pool, 'select * from routers where org_id = $1 and deleted_at is null and ($2::bigint[] is null or id = any($2)) order by name', req.org.id, req.scope)
     const add = html`<a class="btn" href="/app/routeurs/nouveau">Ajouter un routeur</a>`
     return page(req, reply, 'Routeurs', list.length ? html`<section class="card"><ul class="rows">${list.map((r) => html`<li>
       <div><a href="/app/routeurs/${r.id}"><b>${r.name}</b></a><small>${[r.place, r.board, r.state === 'online' && plural(r.active_count, 'client connecté', 'clients connectés')].filter(Boolean).join(' · ')}</small></div>${stateBadge(r)}</li>`)}</ul></section>
@@ -174,7 +175,7 @@ export default async function (app: FastifyInstance) {
           <td class="acts"><form method="post" action="/app/routeurs/${r.id}/deconnecter"><input type="hidden" name="code" value="${a.code}"><button class="linkish">Déconnecter</button></form>
           ${a.mac ? html`<form method="post" action="/app/routeurs/appareils" data-confirm="Bloquer ${a.mac} sur tous vos routeurs ?"><input type="hidden" name="mac" value="${a.mac}"><input type="hidden" name="note" value="Bloqué depuis ${r.name}, ticket ${a.code}"><button class="linkish bad">Bloquer</button></form>` : ''}</td></tr>`)}</tbody></table></div>
           ${r.active_count > r.active_list.length ? html`<p class="muted">Seuls les ${r.active_list.length} premiers sont affichés.</p>` : ''}` : html`<p class="muted">Personne n’est connecté en ce moment.</p>`}</section>
-      <section class="card"><h2>Coupures et redémarrages</h2>${events.length ? html`<ul class="rows">${events.map((e) => html`<li><span>${e.kind === 'offline' ? 'Hors ligne' : e.kind === 'restart' ? 'Redémarrage' : 'En ligne'}${e.kind === 'online' && e.gap_s ? ` après ${roughly(e.gap_s)}` : ''}</span><small>${when(e.at, r.timezone)}</small></li>`)}</ul>` : ''}</section>
+      <section class="card"><h2>Coupures et redémarrages</h2>${events.length ? html`<ul class="rows">${events.map((e) => html`<li><span>${e.kind === 'offline' ? 'Hors ligne' : e.kind === 'restart' ? 'Redémarrage' : 'En ligne'}${e.kind === 'online' && e.gap_s ? ` après ${roughly(e.gap_s)}` : ''}${e.credited ? html`<small> · temps rendu à ${plural(e.credited, 'client')}</small>` : ''}</span><div class="btns">${e.kind === 'online' && e.gap_s >= 60 && e.credited === null && Date.now() - e.at < 3 * 86400000 ? html`<form method="post" action="/app/routeurs/${r.id}/rendre" data-confirm="Prolonger de ${roughly(e.gap_s)} au plus les tickets en cours pendant cette coupure ?"><input type="hidden" name="event" value="${e.id}"><button class="linkish">Rendre le temps</button></form>` : ''}<small>${when(e.at, r.timezone)}</small></div></li>`)}</ul>` : ''}</section>
       </div>
       <section class="card"><h2>Actions</h2><div class="btns">
         <a class="btn quiet" href="/p/${r.slug}">Voir la page client</a>
@@ -207,6 +208,13 @@ export default async function (app: FastifyInstance) {
     await push(pool, r.id, `K|${code}|`)
     await log(pool, req.org.id, req.user.email, `Ticket ${code} déconnecté de « ${r.name} ».`)
     flash(reply, `Le ticket ${code} sera déconnecté dans la minute. Le client peut se reconnecter tant que son ticket est valable.`)
+    return reply.redirect(`/app/routeurs/${r.id}`)
+  })
+  app.post('/app/routeurs/:id/rendre', async (req, reply) => {
+    const r = await get(req)
+    const n = await tx((db) => giveBack(db, r, id(body(req).event), req.user.email))
+    if (n === null) throw new UserError('Le temps de cette coupure a déjà été rendu, ou elle date de plus de 3 jours.')
+    flash(reply, n ? `${plural(n, 'ticket prolongé', 'tickets prolongés')}. Le routeur l’applique dans la minute.` : 'Aucun ticket n’était en cours pendant cette coupure.')
     return reply.redirect(`/app/routeurs/${r.id}`)
   })
   app.post('/app/routeurs/:id/pages', async (req, reply) => {

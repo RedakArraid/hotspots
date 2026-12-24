@@ -1,4 +1,5 @@
 import type { FastifyReply, FastifyRequest } from 'fastify'
+import { may } from './access.ts'
 import { config, secure } from './config.ts'
 import type { Row } from './db.ts'
 import { esc, html, raw, type Raw } from './html.ts'
@@ -45,6 +46,7 @@ const NAV: [string, string, string][] = [
   ['/app/routeurs', 'Routeurs', 'router'],
   ['/app/forfaits', 'Forfaits', 'plan'],
   ['/app/en-ligne', 'Vente en ligne', 'online'],
+  ['/app/associes', 'Associés', 'vendor'],
   ['/app/journal', 'Journal', 'log'],
   ['/app/abonnement', 'Abonnement', 'bill'],
   ['/app/aide', 'Aide', 'help'],
@@ -56,7 +58,7 @@ export function page(req: FastifyRequest, reply: FastifyReply, title: string, co
   const message = req.cookies.wz_flash
   if (message) reply.clearCookie('wz_flash', { path: '/' })
   const team = !req.org
-  const nav = team ? TEAM_NAV : NAV
+  const nav = team ? TEAM_NAV : NAV.filter(([href]) => may(req.user, href))
   const path = req.url.split('?')[0]!
   const current = nav.filter(([href]) => path === href || path.startsWith(`${href}/`)).sort((a, b) => b[0].length - a[0].length)[0]?.[0]
   const link = ([href, label, ic]: (typeof NAV)[number]) =>
@@ -69,6 +71,7 @@ export function page(req: FastifyRequest, reply: FastifyReply, title: string, co
   <a class="brand" href="${team ? '/equipe' : '/app'}">${config.appName}</a>
   <nav class="links" aria-label="Menu principal">${nav.map(link)}</nav>
   <div class="who"><span>${org?.name ?? 'Équipe'}</span>
+    ${org ? html`<a href="/app/profil">${req.user.name}</a>` : ''}
     ${org && req.user.is_super ? html`<a href="/equipe">Espace équipe</a>` : ''}
     <form method="post" action="/deconnexion"><button class="linkish">Se déconnecter</button></form></div>
 </header>
@@ -77,6 +80,7 @@ export function page(req: FastifyRequest, reply: FastifyReply, title: string, co
   <button type="button" data-menu aria-expanded="false">${icon('menu')}<span>Menu</span></button>
 </nav>
 <main id="main">
+  ${org?.demo ? html`<p class="note wait">Démonstration : routeurs, clients et ventes sont inventés, et rien n’est enregistré. <a href="/inscription">Créer mon compte</a></p>` : ''}
   ${org?.suspended ? html`<p class="note bad">Ce compte est suspendu. Les tickets déjà vendus fonctionnent, mais vous ne pouvez pas en créer.</p>` : ''}
   ${org?.unpaid && !org.suspended ? html`<p class="note bad">Votre abonnement est terminé. Les tickets déjà créés fonctionnent. La vente en ligne est arrêtée. <a href="/app/abonnement">Renouveler</a></p>` : ''}
   ${org && !org.unpaid && !org.suspended && org.left_d !== null && org.left_d <= 7 && path === '/app' ? html`<p class="note wait">Votre abonnement se termine ${org.left_d === 0 ? 'ce soir' : org.left_d === 1 ? 'demain' : `dans ${org.left_d} jours`}. <a href="/app/abonnement">Renouveler</a></p>` : ''}

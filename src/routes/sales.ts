@@ -1,4 +1,4 @@
-import type { FastifyInstance } from 'fastify'
+import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { requireOrg } from '../auth.ts'
 import { many, one, pool, type Row } from '../db.ts'
 import { money, plural, when } from '../format.ts'
@@ -11,7 +11,7 @@ const isDay = (s?: string) => !!s && /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.is
 
 /** Les jours sont ceux du site, pas ceux du serveur. */
 const FROM = `from sales s join routers r on r.id = s.router_id join plans p on p.id = s.plan_id join tickets t on t.id = s.ticket_id left join vendors v on v.id = s.vendor_id
-  where s.org_id = $1 and (s.sold_at at time zone r.timezone)::date between $2::date and $3::date and ($4 = 0 or s.router_id = $4) and ($5 = 0 or s.vendor_id = $5)`
+  where s.org_id = $1 and (s.sold_at at time zone r.timezone)::date between $2::date and $3::date and ($4 = 0 or s.router_id = $4) and ($5 = 0 or s.vendor_id = $5) and ($6::bigint[] is null or s.router_id = any($6))`
 
 const csv = (v: unknown) => {
   const s = String(v ?? '')
@@ -22,16 +22,16 @@ const csv = (v: unknown) => {
 export default async function (app: FastifyInstance) {
   app.addHook('preHandler', requireOrg)
 
-  const filters = (org: Row, q: Record<string, string | undefined>) => {
+  const filters = ({ org, scope }: FastifyRequest, q: Record<string, string | undefined>) => {
     const today = new Date().toLocaleDateString('sv-SE', { timeZone: org.timezone })
     const from = isDay(q.du) ? q.du! : `${today.slice(0, 8)}01`
     const to = isDay(q.au) ? q.au! : today
-    return { from, to, args: [org.id, from, to, Number(q.routeur) || 0, Number(q.vendeur) || 0] as const }
+    return { from, to, args: [org.id, from, to, Number(q.routeur) || 0, Number(q.vendeur) || 0, scope] as const }
   }
 
   app.get('/app/ventes', async (req, reply) => {
     const q = query(req)
-    const f = filters(req.org, q)
+    const f = filters(req, q)
     const u = req.org as any
     const pageNo = Math.max(1, Number(q.page) || 1)
     const [sum, byRouter, byVendor, byPlan, list, routers, vendors] = await Promise.all([
@@ -39,8 +39,8 @@ export default async function (app: FastifyInstance) {
       many(pool, `select r.name label, count(*) n, sum(s.amount)::bigint amount ${FROM} group by r.id order by amount desc`, ...f.args),
       many(pool, `select case s.channel when 'direct' then 'Vente directe' when 'online' then 'En ligne' else v.name end as label, count(*) n, sum(s.amount)::bigint amount ${FROM} group by s.channel, v.id order by amount desc`, ...f.args),
       many(pool, `select p.name label, count(*) n, sum(s.amount)::bigint amount ${FROM} group by p.id order by amount desc`, ...f.args),
-      many(pool, `select s.*, t.code, p.name plan, r.name router, r.timezone, v.name vendor ${FROM} order by s.sold_at desc limit 51 offset $6`, ...f.args, (pageNo - 1) * 50),
-      many(pool, 'select id, name from routers where org_id = $1 order by name', req.org.id),
+      many(pool, `select s.*, t.code, p.name plan, r.name router, r.timezone, v.name vendor ${FROM} order by s.sold_at desc limit 51 offset $7`, ...f.args, (pageNo - 1) * 50),
+      many(pool, 'select id, name from routers where org_id = $1 and ($2::bigint[] is null or id = any($2)) order by name', req.org.id, req.scope),
       many(pool, 'select id, name from vendors where org_id = $1 order by name', req.org.id),
     ])
     const params = new URLSearchParams({ du: f.from, au: f.to, ...(q.routeur && { routeur: q.routeur }), ...(q.vendeur && { vendeur: q.vendeur }) })
@@ -59,7 +59,7 @@ export default async function (app: FastifyInstance) {
   })
 
   app.get('/app/ventes.csv', async (req, reply) => {
-    const f = filters(req.org, query(req))
+    const f = filters(req, query(req))
     const list = await many(pool, `select to_char(s.sold_at at time zone r.timezone, 'YYYY-MM-DD HH24:MI') as at, t.code, p.name plan, r.name router, s.channel, v.name vendor, s.amount, s.commission ${FROM} order by s.sold_at`, ...f.args)
     const n = (v: number) => (v / 10 ** req.org.decimals).toFixed(req.org.decimals).replace('.', ',')
     const rows = [['Date', 'Ticket', 'Forfait', 'Routeur', 'Canal', 'Vendeur', `Montant ${req.org.currency}`, 'Commission'], ...list.map((s) => [s.at, s.code, s.plan, s.router, CHANNEL[s.channel], s.vendor, n(s.amount), n(s.commission)])]

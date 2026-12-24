@@ -12,7 +12,7 @@ import { planLine, push, pushAll, pushFor, replaceTicket } from '../ops.ts'
 import { UNITS, unitOf } from './plans.ts'
 
 const get = async (req: FastifyRequest) => found(await one(pool,
-  'select * from routers where id = $1 and org_id = $2 and deleted_at is null', id((req.params as any).id), req.org.id))
+  'select * from routers where id = $1 and org_id = $2 and deleted_at is null and ($3::bigint[] is null or id = any($3))', id((req.params as any).id), req.org.id, req.scope))
 
 /** Import des tickets d'un routeur déjà géré par MikhMon ou à la main. */
 export default async function (app: FastifyInstance) {

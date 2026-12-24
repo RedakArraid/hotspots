@@ -29,7 +29,7 @@ const getBatch = async (req: FastifyRequest) => found(await one(pool, `select b.
     (select count(*) from tickets t where t.batch_id = b.id and t.status in ('active','expired')) used_n,
     (select count(*) from tickets t where t.batch_id = b.id and t.suspended and t.status in ('new','active')) suspended_n
   from batches b join plans p on p.id = b.plan_id join routers r on r.id = b.router_id left join vendors v on v.id = b.vendor_id
-  where b.id = $1 and b.org_id = $2`, id((req.params as any).id), req.org.id))
+  where b.id = $1 and b.org_id = $2 and ($3::bigint[] is null or b.router_id = any($3))`, id((req.params as any).id), req.org.id, req.scope))
 
 const table = (list: Row[], org: Row) => html`<form method="post" action="/app/tickets/supprimer" data-select data-confirm="Supprimer les tickets cochés ? Leurs codes ne fonctionneront plus. C’est définitif.">
   <div class="scroll"><table><thead><tr><th><input type="checkbox" data-all aria-label="Tout cocher"></th><th>Code</th><th>État</th><th>Forfait</th><th>Vendeur</th><th>Routeur</th><th>Première connexion</th><th>Fin</th><th class="n">Prix</th></tr></thead><tbody>
@@ -59,14 +59,14 @@ export default async function (app: FastifyInstance) {
       filtered ? [] : many(pool, `select b.*, p.name plan, r.name router, r.timezone, v.name vendor,
           (select count(*) from tickets t where t.batch_id = b.id and t.status = 'new') left_n
         from batches b join plans p on p.id = b.plan_id join routers r on r.id = b.router_id left join vendors v on v.id = b.vendor_id
-        where b.org_id = $1 order by b.id desc limit 21 offset $2`, req.org.id, (pageNo - 1) * 20),
+        where b.org_id = $1 and ($3::bigint[] is null or b.router_id = any($3)) order by b.id desc limit 21 offset $2`, req.org.id, (pageNo - 1) * 20, req.scope),
       filtered ? many(pool, `select t.*, p.name plan, r.name router, r.timezone, v.name vendor from tickets t
           join plans p on p.id = t.plan_id join routers r on r.id = t.router_id left join vendors v on v.id = t.vendor_id
-        where t.org_id = $1 and ($2 = '' or lower(t.code) like '%' || $2 || '%' or ($8 <> '' and t.mac like $8 || '%')) and (t.status = $3 or ($3 = '' and (t.status <> 'deleted' or $2 <> '')))
+        where t.org_id = $1 and ($9::bigint[] is null or t.router_id = any($9)) and ($2 = '' or lower(t.code) like '%' || $2 || '%' or ($8 <> '' and t.mac like $8 || '%')) and (t.status = $3 or ($3 = '' and (t.status <> 'deleted' or $2 <> '')))
           and ($4 = 0 or t.router_id = $4) and ($5 = 0 or t.vendor_id = $5) and ($6 = 0 or t.batch_id = $6)
         order by t.id desc limit ${PER_PAGE + 1} offset $7`,
-      req.org.id, search.replace(/[%_\\]/g, '\\$&'), filters.status, filters.router, filters.vendor, filters.batch, (pageNo - 1) * PER_PAGE, macSearch(search)) : [],
-      many(pool, 'select id, name from routers where org_id = $1 and deleted_at is null order by name', req.org.id),
+      req.org.id, search.replace(/[%_\\]/g, '\\$&'), filters.status, filters.router, filters.vendor, filters.batch, (pageNo - 1) * PER_PAGE, macSearch(search), req.scope) : [],
+      many(pool, 'select id, name from routers where org_id = $1 and deleted_at is null and ($2::bigint[] is null or id = any($2)) order by name', req.org.id, req.scope),
       many(pool, 'select id, name from vendors where org_id = $1 and archived_at is null order by name', req.org.id),
     ])
     const params = new URLSearchParams(Object.entries(q).filter(([, v]) => v) as [string, string][])
@@ -87,14 +87,14 @@ export default async function (app: FastifyInstance) {
     const q = query(req)
     const [plans, routers, vendors] = await Promise.all([
       many(pool, 'select * from plans where org_id = $1 and archived_at is null order by price', req.org.id),
-      many(pool, 'select id, name from routers where org_id = $1 and deleted_at is null order by name', req.org.id),
+      many(pool, 'select id, name from routers where org_id = $1 and deleted_at is null and ($2::bigint[] is null or id = any($2)) order by name', req.org.id, req.scope),
       many(pool, 'select id, name from vendors where org_id = $1 and archived_at is null order by name', req.org.id),
     ])
     if (!plans.length) return page(req, reply, 'Créer des tickets', empty('Créez d’abord un forfait', 'Il fixe le prix, la durée et la vitesse des tickets.', html`<a class="btn" href="/app/forfaits/nouveau">Créer un forfait</a>`))
     if (!routers.length) return page(req, reply, 'Créer des tickets', empty('Ajoutez d’abord un routeur', 'Un ticket fonctionne sur le routeur pour lequel il est créé.', html`<a class="btn" href="/app/routeurs/nouveau">Ajouter un routeur</a>`))
     return page(req, reply, 'Créer des tickets', html`<form method="post" class="form card">
       ${field('Forfait', html`<select name="plan">${options(plans.map((p) => [p.id, `${p.name}, ${money(p.price, req.org as any)}, ${duration(p.duration_s)}`]), q.plan)}</select>`)}
-      ${field('Routeur', html`<select name="router">${options([...routers.map((r) => [r.id, r.name] as [number, string]), ...(routers.length > 1 ? [['tous', 'Tous mes routeurs'] as [string, string]] : [])], q.routeur)}</select>`, routers.length > 1 ? 'Avec « Tous mes routeurs », le client garde son ticket d’un site à l’autre.' : 'Les codes ne fonctionnent que sur ce routeur.')}
+      ${field('Routeur', html`<select name="router">${options([...routers.map((r) => [r.id, r.name] as [number, string]), ...(routers.length > 1 && !req.scope ? [['tous', 'Tous mes routeurs'] as [string, string]] : [])], q.routeur)}</select>`, routers.length > 1 && !req.scope ? 'Avec « Tous mes routeurs », le client garde son ticket d’un site à l’autre.' : 'Les codes ne fonctionnent que sur ce routeur.')}
       ${field('Nombre de tickets', html`<input name="qty" type="number" min="1" max="${MAX_BATCH}" value="50" required>`, `Jusqu’à ${MAX_BATCH.toLocaleString('fr-FR')} à la fois.`)}
       ${field('Confier à', html`<select name="vendor">${options([['', 'Personne, je les vends moi-même'], ...vendors.map((v) => [v.id, v.name] as [number, string])], q.vendeur)}</select>`, 'Le vendeur doit l’argent d’un ticket à partir de sa première connexion.')}
       <details><summary>Nom du lot et forme des codes</summary><div class="form">
@@ -108,6 +108,7 @@ export default async function (app: FastifyInstance) {
   app.post('/app/tickets/nouveau', async (req, reply) => {
     mustBeActive(req.org)
     const b = body(req)
+    if (req.scope && (b.router === 'tous' || !req.scope.includes(Number(b.router)))) throw new UserError('Choisissez un routeur auquel vous avez accès.')
     const batch = await tx(async (db) => {
       const plan = found(await one(db, 'select * from plans where id = $1 and org_id = $2 and archived_at is null', id(b.plan), req.org.id))
       const router = b.router === 'tous'
@@ -189,7 +190,7 @@ export default async function (app: FastifyInstance) {
     return reply.redirect(`/app/tickets/lots/${b.id}`)
   })
   app.post('/app/tickets/supprimer', async (req, reply) => {
-    const list = ids(body(req).ids)
+    const list = (await many(pool, 'select id from tickets where org_id = $1 and id = any($2::bigint[]) and ($3::bigint[] is null or router_id = any($3))', req.org.id, ids(body(req).ids), req.scope)).map((t) => t.id)
     if (!list.length) throw new UserError('Cochez au moins un ticket.')
     flash(reply, `${plural(await remove(req, list), 'ticket supprimé', 'tickets supprimés')}.`)
     return reply.redirect('/app/tickets')
@@ -209,7 +210,7 @@ export default async function (app: FastifyInstance) {
 
   const getTicket = async (req: FastifyRequest) => found(await one(pool, `select t.*, p.name plan, p.lock_device, r.name router, r.timezone, r.login_host, v.name vendor, b.name batch, s.sold_at, s.channel
     from tickets t join plans p on p.id = t.plan_id join routers r on r.id = t.router_id left join vendors v on v.id = t.vendor_id left join batches b on b.id = t.batch_id left join sales s on s.ticket_id = t.id
-    where t.id = $1 and t.org_id = $2`, id((req.params as any).id), req.org.id))
+    where t.id = $1 and t.org_id = $2 and ($3::bigint[] is null or t.router_id = any($3))`, id((req.params as any).id), req.org.id, req.scope))
 
   app.get('/app/tickets/:id', async (req, reply) => {
     const t = await getTicket(req)
@@ -249,8 +250,9 @@ export default async function (app: FastifyInstance) {
     return reply.redirect(`/app/tickets/${t.id}`)
   })
   app.post('/app/tickets/:id/couper', async (req, reply) => {
+    const { id: ticketId } = await getTicket(req)
     const t = await tx(async (db) => {
-      const cutOne = await cut(db, req.org.id, id((req.params as any).id))
+      const cutOne = await cut(db, req.org.id, ticketId)
       await log(db, req.org.id, req.user.email, `Ticket ${cutOne.code} coupé avant sa fin.`)
       return cutOne
     })

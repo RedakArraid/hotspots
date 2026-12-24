@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import QRCode from 'qrcode'
+import { ROLES } from '../access.ts'
 import { log } from '../audit.ts'
 import { requireOrg, requireTeam } from '../auth.ts'
 import { config } from '../config.ts'
@@ -75,7 +76,8 @@ export async function teamSecurity(app: FastifyInstance) {
 
 export default async function (app: FastifyInstance) {
   app.addHook('preHandler', requireOrg)
-  securityRoutes(app, '/app/reglages', '/app/reglages')
+  securityRoutes(app, '/app/profil', '/app/profil')
+  app.get('/app/profil', async (req, reply) => page(req, reply, 'Mon accès', html`<p>${req.user.name}, ${req.user.email}. Droits : ${ROLES[req.user.role]![0].toLowerCase()}.</p>${req.org.demo ? '' : await securityCards(req.user, '/app/profil')}`))
 
   app.get('/app/reglages', async (req, reply) => {
     const o = req.org
@@ -96,7 +98,10 @@ export default async function (app: FastifyInstance) {
       <section class="card"><h2>Alertes Telegram ${o.telegram_chat_id ? badge('ok', 'Reliées') : ''}</h2>
         ${!bot ? html`<p>Les alertes ne sont pas encore configurées sur cette plateforme.</p>` : o.telegram_chat_id ? html`<p>Vous êtes prévenu quand un routeur tombe, revient, ou quand un ticket est vendu en ligne.</p><div class="btns"><form method="post" action="/app/reglages/telegram/essai"><button class="btn quiet">Envoyer un essai</button></form><form method="post" action="/app/reglages/telegram/arreter"><button class="btn quiet">Arrêter les alertes</button></form></div>`
           : html`<p>Ouvrez ce lien sur votre téléphone, puis touchez Démarrer.</p><a class="btn" href="https://t.me/${bot}?start=${code}">Relier Telegram</a>`}</section>
-      ${await securityCards(req.user, '/app/reglages')}
+      <form method="post" action="/app/reglages/coupures" class="form card"><h2>Temps rendu après une coupure</h2><p>Quand un routeur revient en ligne, les tickets en cours pendant la coupure sont prolongés d’autant.</p>
+        ${field('Rendre le temps', html`<select name="credit">${options([['', 'Seulement quand je le demande'], ['5', 'Dès 5 minutes de coupure'], ['15', 'Dès 15 minutes'], ['30', 'Dès 30 minutes'], ['60', 'Dès 1 heure'], ['180', 'Dès 3 heures']], o.credit_min ?? '')}</select>`, 'La plateforme voit seulement que le routeur ne répond plus. Elle ne sait pas si un client était connecté à cet instant.')}
+        <button class="btn">Enregistrer</button></form>
+      <p>Votre mot de passe et la double vérification sont dans <a href="/app/profil">Mon accès</a>. Pour donner un accès à quelqu’un d’autre, ouvrez <a href="/app/associes">Associés</a>.</p>
       <section class="card" id="regles"><h2>Règles : ${def?.name}</h2>${def?.rules ? html`<ul>${def.rules.map((r) => html`<li>${r}</li>`)}</ul><p class="muted">Information générale relevée en décembre 2026, à confirmer auprès de l’${def.regulator}. Ce n’est pas un avis juridique.</p>` : html`<p>Les règles de ce pays n’ont pas été étudiées. Renseignez-vous auprès du régulateur des télécoms avant de vendre au public.</p>`}</section>`)
   })
   app.post('/app/reglages', async (req, reply) => {
@@ -109,6 +114,14 @@ export default async function (app: FastifyInstance) {
     await pushAll(pool, req.org.id, 'L|')
     await log(pool, req.org.id, req.user.email, 'Réglages de l’activité modifiés.')
     flash(reply, 'Réglages enregistrés. Les pages de connexion se mettent à jour dans la minute.')
+    return reply.redirect('/app/reglages')
+  })
+  app.post('/app/reglages/coupures', async (req, reply) => {
+    const v = String(body(req).credit ?? '')
+    if (!['', '5', '15', '30', '60', '180'].includes(v)) throw new UserError('Choisissez une durée dans la liste.')
+    await run(pool, 'update orgs set credit_min = $2 where id = $1', req.org.id, v ? Number(v) : null)
+    await log(pool, req.org.id, req.user.email, v ? `Temps rendu automatiquement dès ${v} minutes de coupure.` : 'Temps rendu seulement à la demande.')
+    flash(reply, 'Réglage enregistré.')
     return reply.redirect('/app/reglages')
   })
   app.post('/app/reglages/telegram/essai', async (req, reply) => {

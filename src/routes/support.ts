@@ -66,7 +66,7 @@ export async function team(app: FastifyInstance) {
   app.get('/equipe', async (req, reply) => {
     const list = await many(pool, `select o.*, o.paid_until < current_date as unpaid,
         (select count(*) from routers r where r.org_id = o.id and r.deleted_at is null) routers, (select count(*) from routers r where r.org_id = o.id and r.state = 'online' and r.deleted_at is null) online
-      from orgs o order by o.id desc limit 500`)
+      from orgs o where not o.demo order by o.id desc limit 500`)
     return page(req, reply, 'Comptes', list.length ? html`<section class="card scroll"><table><thead><tr><th>Activité</th><th>Pays</th><th class="n">Routeurs en ligne</th><th>Abonnement</th><th>Inscrit</th></tr></thead><tbody>
       ${list.map((o) => html`<tr><td><a href="/equipe/comptes/${o.id}"><b>${o.name}</b></a></td><td>${countries[o.country]?.name}</td><td class="n">${o.online} sur ${o.routers}</td><td>${o.suspended ? badge('bad', 'Suspendu') : o.unpaid ? badge('wait', 'Terminé') : badge('ok', o.paid_until ? `Jusqu’au ${day(o.paid_until, 'UTC')}` : 'Sans limite')}</td><td>${day(o.created_at, 'UTC')}</td></tr>`)}</tbody></table></section>`
       : empty('Aucun compte', 'Les gérants inscrits apparaîtront ici.'))

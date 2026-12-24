@@ -17,7 +17,7 @@ export async function notify(db: Db, orgId: number, text: string, subject?: stri
   if (org?.telegram_chat_id) {
     await run(db, 'insert into outbox (chat_id, text) values ($1, $2)', org.telegram_chat_id, text)
   }
-  if (subject) await mailAll(db, await many(db, 'select email from users where org_id = $1', orgId) as any, subject, text)
+  if (subject) await mailAll(db, await many(db, `select email from users where org_id = $1 and role = 'owner'`, orgId) as any, subject, text)
 }
 
 /** Message à l'équipe qui exploite la plateforme, sur Telegram et par e-mail. */

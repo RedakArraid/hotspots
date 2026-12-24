@@ -1,4 +1,5 @@
 import { log, notify } from './audit.ts'
+import { afterOutage, unstable } from './credit.ts'
 import { token } from './crypto.ts'
 import { many, one, run, type Db, type Row } from './db.ts'
 import { roughly } from './format.ts'
@@ -63,14 +64,16 @@ export async function exchange(db: Db, router: Row, body: string): Promise<strin
   // Une durée d'allumage plus courte que prévu veut dire que le routeur a redémarré entre-temps.
   const restarted = router.last_seen && router.uptime_s !== null && uptime < router.uptime_s + gap - 60
   if (router.state !== 'online') {
-    await run(db, `insert into router_events (router_id, kind, gap_s) values ($1, 'online', $2)`, router.id, gap)
+    const e = (await one(db, `insert into router_events (router_id, kind, gap_s) values ($1, 'online', $2) returning id`, router.id, gap))!
     if (router.state === 'pending') await log(db, router.org_id, 'Plateforme', `Le routeur « ${router.name} » est relié.`)
     else {
       await notify(db, router.org_id, `🟢 ${router.name} est revenu en ligne après ${roughly(gap)}. ${restarted
         ? 'Il a redémarré : coupure de courant probable.' : 'Il est resté allumé : coupure internet probable.'}`)
+      await afterOutage(db, router, e.id, gap)
     }
   } else if (restarted) {
-    await run(db, `insert into router_events (router_id, kind, gap_s) values ($1, 'restart', $2)`, router.id, gap)
+    await run(db, `insert into router_events (router_id, kind, gap_s) values ($1, 'restart', $2)`, router.id, Math.max(1, gap))
+    await unstable(db, router)
   }
   await run(db, `update routers set state = 'online', state_since = case when state = 'online' then state_since else now() end,
       last_seen = now(), version = $2, board = $3, uptime_s = $4, clock_ok = $5, login_host = $6, active_count = $7, active_list = $8, agent = $9

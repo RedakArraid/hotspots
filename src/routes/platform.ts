@@ -44,6 +44,8 @@ export default async function (app: FastifyInstance) {
       <section class="card"><h2>Alertes de l’équipe ${p.telegram_chat_id ? badge('ok', 'Telegram relié') : ''} ${mailReady ? badge('ok', 'E-mail actif') : badge('off', 'E-mail non réglé')}</h2>
         <p>Demandes d’aide, nouveaux comptes et abonnements payés.${mailReady ? '' : ' Pour les e-mails, réglez SMTP_URL et MAIL_FROM dans .env.'}</p>
         ${p.telegram_chat_id ? html`<form method="post" action="/equipe/plateforme/telegram/arreter"><button class="btn quiet">Arrêter sur Telegram</button></form>` : bot ? html`<a class="btn" href="https://t.me/${bot}?start=${code}">Relier Telegram</a>` : html`<p class="muted">Telegram n’est pas réglé (TELEGRAM_BOT_TOKEN).</p>`}</section>
+      <section class="card"><h2>Démonstration publique ${p.demo ? badge('ok', 'Ouverte') : badge('off', 'Fermée')}</h2><p>Un compte fictif en lecture seule, ouvert à tous depuis <a href="/">la page d’accueil</a>.</p>
+        <form method="post" action="/equipe/plateforme/demo"><input type="hidden" name="on" value="${p.demo ? 0 : 1}"><button class="btn quiet">${p.demo ? 'Fermer la démo' : 'Ouvrir la démo'}</button></form></section>
       <form method="post" action="/equipe/plateforme/societe" class="form card"><h2>Informations légales</h2><p>Elles remplissent les <a href="/mentions-legales">mentions légales</a>, les <a href="/conditions">conditions</a> et la page <a href="/confidentialite">confidentialité</a>. Ce qui manque y apparaît en surbrillance.</p>
         ${COMPANY.map(([k, label, hint]) => field(label, html`<input name="${k}" value="${p.company[k] ?? ''}" maxlength="250">`, hint))}<button class="btn">Enregistrer</button></form>`)
   })
@@ -87,6 +89,12 @@ export default async function (app: FastifyInstance) {
     const b = body(req)
     await run(pool, 'update platform set company = $1', JSON.stringify(Object.fromEntries(COMPANY.map(([k, label]) => [k, text(b, k, label, 250, false)]))))
     return done(reply, 'Informations enregistrées.')
+  })
+  app.post('/equipe/plateforme/demo', async (req, reply) => {
+    const on = body(req).on === '1'
+    await run(pool, 'update platform set demo = $1', on)
+    if (!on) await run(pool, 'delete from sessions where user_id in (select u.id from users u join orgs o on o.id = u.org_id where o.demo)')
+    return done(reply, on ? 'La démo est ouverte.' : 'La démo est fermée.')
   })
   app.post('/equipe/plateforme/telegram/arreter', async (_req, reply) => {
     await run(pool, 'update platform set telegram_chat_id = null')

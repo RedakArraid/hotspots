@@ -93,7 +93,7 @@ export async function removeUnused(db: Db, orgId: number, ids: number[]): Promis
 
 /** Coupe un ticket en cours, définitivement. */
 export async function cut(db: Db, orgId: number, id: number): Promise<Row> {
-  const t = await one(db, `update tickets set status = 'expired', expires_at = now()
+  const t = await one(db, `update tickets set status = 'expired', cut = true, expires_at = now()
     where org_id = $1 and id = $2 and status = 'active' returning *`, orgId, id)
   if (!t) throw new UserError('Ce ticket n’est pas en cours d’utilisation.')
   await pushFor(db, [t.id], 'C')

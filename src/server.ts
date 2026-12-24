@@ -10,6 +10,7 @@ import { UserError } from './errors.ts'
 import { html } from './html.ts'
 import { shell } from './layout.ts'
 import agent from './routes/agent.ts'
+import associates from './routes/associates.ts'
 import auth from './routes/auth.ts'
 import billing from './routes/billing.ts'
 import dashboard from './routes/dashboard.ts'
@@ -21,6 +22,7 @@ import portal from './routes/portal.ts'
 import routers from './routes/routers.ts'
 import sales from './routes/sales.ts'
 import settings, { teamSecurity } from './routes/settings.ts'
+import site from './routes/site.ts'
 import support, { team } from './routes/support.ts'
 import tickets from './routes/tickets.ts'
 import vendorApp from './routes/vendor-app.ts'
@@ -56,13 +58,13 @@ export async function build(): Promise<FastifyInstance> {
   const failure = (status: number, message: string) => shell('Un problème est survenu', html`<main id="main" class="portal"><h1>${status === 404 ? 'Introuvable' : status < 500 ? 'Vérifiez votre demande' : 'Un problème est survenu'}</h1><p>${message}</p><p><a class="btn" href="/" data-back>Revenir en arrière</a></p></main>`, 'client')
   app.setErrorHandler((err: any, req, reply) => {
     const status = err instanceof UserError ? err.status : err.statusCode ?? 500
-    if (status >= 500 && !(err instanceof UserError)) console.error(req.method, req.url.split('?')[0]!.replace(/^\/(i|mot-de-passe|notifications|vendeur\/acces)\/.*/, '/$1/…'), err)
+    if (status >= 500 && !(err instanceof UserError)) console.error(req.method, req.url.split('?')[0]!.replace(/^\/(i|mot-de-passe|invitation|notifications|vendeur\/acces)\/.*/, '/$1/…'), err)
     const message = err instanceof UserError ? err.message : status === 429 ? 'Trop de demandes. Attendez quelques minutes.' : status < 500 ? 'Cette demande n’est pas valable.' : 'L’erreur a été enregistrée. Réessayez dans un instant.'
     return reply.code(status).type('text/html').send(failure(status, message))
   })
   app.setNotFoundHandler((_req, reply) => reply.code(404).type('text/html').send(failure(404, 'Cette page n’existe pas.')))
 
-  for (const routes of [agent, auth, portal, dashboard, routers, plans, tickets, vendors, sales, settings, support, team, teamSecurity, billing, platform, legal, vendorApp, importer]) await app.register(routes)
+  for (const routes of [agent, auth, portal, dashboard, routers, plans, tickets, vendors, sales, settings, support, team, teamSecurity, billing, platform, legal, vendorApp, importer, associates, site]) await app.register(routes)
   return app
 }
 

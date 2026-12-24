@@ -25,26 +25,26 @@ export default async function (app: FastifyInstance) {
   app.get('/app', async (req, reply) => {
     const org = req.org
     const [routers, plans, days, totals, vendors, stock] = await Promise.all([
-      many(pool, 'select * from routers where org_id = $1 and deleted_at is null order by state <> \'offline\', name', org.id),
+      many(pool, 'select * from routers where org_id = $1 and deleted_at is null and ($2::bigint[] is null or id = any($2)) order by state <> \'offline\', name', org.id, req.scope),
       one(pool, 'select count(*) n from plans where org_id = $1 and archived_at is null', org.id),
       many(pool, `select d::date::text as day, count(s.id) n, coalesce(sum(s.amount), 0)::bigint amount
         from generate_series((now() at time zone $2)::date - 13, (now() at time zone $2)::date, '1 day') d
         left join (select s.id, s.amount, (s.sold_at at time zone r.timezone)::date as on_day from sales s join routers r on r.id = s.router_id
-          where s.org_id = $1 and s.sold_at > now() - interval '16 days') s on s.on_day = d::date
-        group by d order by d`, org.id, org.timezone),
+          where s.org_id = $1 and ($3::bigint[] is null or s.router_id = any($3)) and s.sold_at > now() - interval '16 days') s on s.on_day = d::date
+        group by d order by d`, org.id, org.timezone, req.scope),
       one(pool, `select
           coalesce(sum(amount) filter (where local::date = today), 0)::bigint today,
           count(*) filter (where local::date = today) today_n,
           coalesce(sum(amount) filter (where local::date = today - 7 and local <= at_now - interval '7 days'), 0)::bigint last_week,
           coalesce(sum(amount) filter (where date_trunc('month', local) = date_trunc('month', at_now)), 0)::bigint this_month
         from (select s.amount, s.sold_at at time zone r.timezone as local, now() at time zone r.timezone as at_now, (now() at time zone r.timezone)::date as today
-          from sales s join routers r on r.id = s.router_id where s.org_id = $1 and s.sold_at > now() - interval '33 days') x`, org.id),
-      many(pool, `select * from (${VENDOR_TOTALS} where v.org_id = $1) x where debt > 0 order by debt desc`, org.id),
+          from sales s join routers r on r.id = s.router_id where s.org_id = $1 and ($2::bigint[] is null or s.router_id = any($2)) and s.sold_at > now() - interval '33 days') x`, org.id, req.scope),
+      req.scope ? [] : many(pool, `select * from (${VENDOR_TOTALS} where v.org_id = $1) x where debt > 0 order by debt desc`, org.id),
       many(pool, `select p.id, p.name, r.name as router, r.id as router_id, count(t.id) filter (where t.status = 'new') as left_n,
           count(t.id) filter (where t.activated_at > now() - interval '7 days') as week_n
         from tickets t join plans p on p.id = t.plan_id join routers r on r.id = t.router_id
-        where t.org_id = $1 and t.payment_id is null and p.archived_at is null and r.deleted_at is null
-        group by p.id, r.id having count(t.id) filter (where t.activated_at > now() - interval '7 days') > 0`, org.id),
+        where t.org_id = $1 and ($2::bigint[] is null or t.router_id = any($2)) and t.payment_id is null and p.archived_at is null and r.deleted_at is null
+        group by p.id, r.id having count(t.id) filter (where t.activated_at > now() - interval '7 days') > 0`, org.id, req.scope),
     ])
     const steps: [boolean, string, string][] = [
       [routers.length > 0, 'Ajouter un routeur', '/app/routeurs/nouveau'],
@@ -66,7 +66,7 @@ export default async function (app: FastifyInstance) {
           <p>${plural(t.today_n, 'ticket')}${t.last_week || t.today ? html` · ${diff === 0 ? 'comme' : html`${money(Math.abs(diff), u)} de ${diff > 0 ? 'plus' : 'moins'} que`} la semaine dernière à la même heure` : ''}</p></div>
         <dl>
           <div><dt>Ce mois-ci</dt><dd>${money(t.this_month, u)}</dd></div>
-          <div><dt>À encaisser</dt><dd><a href="/app/vendeurs">${money(debt, u)}</a></dd></div>
+          ${req.scope ? '' : html`<div><dt>À encaisser</dt><dd><a href="/app/vendeurs">${money(debt, u)}</a></dd></div>`}
           <div><dt>Clients connectés</dt><dd>${routers.reduce((n, r) => n + r.active_count, 0)}</dd></div>
         </dl>
       </section>
@@ -76,7 +76,7 @@ export default async function (app: FastifyInstance) {
       <div class="two">
         <section class="card"><h2>Routeurs <span class="muted">${online} sur ${routers.length} en ligne</span></h2>
           <ul class="rows">${routers.slice(0, 8).map((r) => html`<li><div><a href="/app/routeurs/${r.id}"><b>${r.name}</b></a><small>${r.state === 'offline' ? `Sans réponse depuis ${roughly((Date.now() - r.last_seen) / 1000)}` : r.state === 'pending' ? 'Pas encore relié' : plural(r.active_count, 'client connecté', 'clients connectés')}</small></div>${stateBadge(r)}</li>`)}</ul></section>
-        <section class="card"><h2>Vendeurs à encaisser</h2>${vendors.length ? html`<ul class="rows">${vendors.slice(0, 8).map((v) => html`<li><a href="/app/vendeurs/${v.id}"><b>${v.name}</b></a><span class="n">${money(v.debt, u)}</span></li>`)}</ul>` : html`<p class="muted">Aucun vendeur ne vous doit d’argent.</p>`}</section>
+        ${req.scope ? '' : html`<section class="card"><h2>Vendeurs à encaisser</h2>${vendors.length ? html`<ul class="rows">${vendors.slice(0, 8).map((v) => html`<li><a href="/app/vendeurs/${v.id}"><b>${v.name}</b></a><span class="n">${money(v.debt, u)}</span></li>`)}</ul>` : html`<p class="muted">Aucun vendeur ne vous doit d’argent.</p>`}</section>`}
       </div>`))
   })
 }

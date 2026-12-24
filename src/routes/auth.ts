@@ -1,4 +1,5 @@
 import type { FastifyInstance } from 'fastify'
+import { ROLES } from '../access.ts'
 import { log, notifyTeam } from '../audit.ts'
 import { closeSession, currentUser, openSession, throttle } from '../auth.ts'
 import { config } from '../config.ts'
@@ -27,8 +28,6 @@ export function checkNewPassword(p: string): string {
 }
 
 export default async function (app: FastifyInstance) {
-  app.get('/', async (_req, reply) => reply.redirect('/app'))
-
   app.get('/connexion', async (req, reply) => {
     if (await currentUser(req)) return reply.redirect('/app')
     const message = req.cookies.wz_flash
@@ -132,6 +131,32 @@ export default async function (app: FastifyInstance) {
       return user.id
     })
     await openSession(reply, userId)
+    return reply.redirect('/app')
+  })
+
+  const invite = async (raw: string) => {
+    const i = await one(pool, 'select i.*, o.name org from user_invites i join orgs o on o.id = i.org_id where token_hash = $1 and expires_at > now()', sha256(raw))
+    if (!i) throw new UserError('Cette invitation n’est plus valable. Demandez-en une nouvelle.', 404)
+    return i
+  }
+  app.get('/invitation/:token', async (req, reply) => {
+    const i = await invite((req.params as any).token)
+    return reply.type('text/html').send(gate(`Rejoindre ${i.org}`, html`<form method="post" class="form"><p>Votre adresse : <b>${i.email}</b>. Vos droits : ${ROLES[i.role]![0].toLowerCase()}.</p>
+      ${field('Votre nom', html`<input name="name" autocomplete="name" required maxlength="80">`)}${field('Choisissez un mot de passe', html`<input name="password" type="password" autocomplete="new-password" minlength="10" required>`, '10 caractères au moins.')}
+      <button class="btn">Ouvrir mon accès</button></form>`))
+  })
+  app.post('/invitation/:token', async (req, reply) => {
+    const i = await invite((req.params as any).token)
+    const b = body(req)
+    const hash = await hashPassword(checkNewPassword(String(b.password ?? '')))
+    const u = await tx(async (db) => {
+      if (!await run(db, 'delete from user_invites where token_hash = $1', i.token_hash)) throw new UserError('Cette invitation a déjà servi.', 404)
+      if (await one(db, 'select 1 from users where email = $1', i.email)) throw new UserError('Un compte existe déjà avec cette adresse.')
+      const made = (await one(db, 'insert into users (org_id, email, name, pass_hash, role, router_ids) values ($1, $2, $3, $4, $5, $6) returning id', i.org_id, i.email, text(b, 'name', 'Votre nom', 80), hash, i.role, i.router_ids))!
+      await log(db, i.org_id, i.email, 'Invitation acceptée.')
+      return made
+    })
+    await openSession(reply, u.id)
     return reply.redirect('/app')
   })
 
