@@ -13,7 +13,7 @@ export const rosQuote = (s: string) =>
 
 /** Hôtes que le client doit joindre pour payer avant d'avoir internet. */
 const PAYMENT_HOSTS: Record<string, string[]> = {
-  pawapay: ['*.pawapay.io', '*.pawapay.cloud', '*.wave.com'],
+  pawapay: ['*.pawapay.io', '*.wave.com'],
 }
 
 export function installScript(routerToken: string, providers: string[]): string {

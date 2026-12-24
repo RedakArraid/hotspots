@@ -8,21 +8,20 @@
   /system/ntp/client/servers/add address=pool.ntp.org
 }
 
+# Le droit 'policy' est necessaire pour que les scripts partagent leurs variables globales.
 /system/scheduler/remove [find where name~"^wz-"]
 /system/script/remove [find where name~"^wz-"]
 /system/script/add name=wz-login policy=read,write,test source=%%LOGIN%%
-/system/script/add name=wz-tick policy=read,write,test source=%%TICK%%
-/system/script/add name=wz-agent policy=read,write,test,ftp,reboot source=%%AGENT%%
-/system/scheduler/add name=wz-tick interval=1m start-time=startup policy=read,write,test on-event="/system/script/run wz-tick"
-/system/scheduler/add name=wz-agent interval=10s start-time=startup policy=read,write,test,ftp,reboot on-event="/system/script/run wz-agent"
+/system/script/add name=wz-tick policy=read,write,test,policy source=%%TICK%%
+/system/script/add name=wz-agent policy=read,write,test,policy,ftp,reboot source=%%AGENT%%
+/system/scheduler/add name=wz-tick interval=1m start-time=startup policy=read,write,test,policy on-event="/system/script/run wz-tick"
+/system/scheduler/add name=wz-agent interval=10s start-time=startup policy=read,write,test,policy,ftp,reboot on-event="/system/script/run wz-agent"
 
 # Pages accessibles avant connexion : la plateforme et le paiement
-/ip/hotspot/walled-garden/remove [find where comment="wifizone"]
+/ip/hotspot/walled-garden/remove [find where comment="wifizone" dynamic=no]
 /ip/hotspot/walled-garden/ip/remove [find where comment="wifizone"]
 %%GARDEN%%
 
-:global wzCount 0
-:global wzBusy
-:set wzBusy
+/system/script/environment/remove [find where name~"^wz(Busy|Batch|Fail|Clock|Count|Fast|Down)\$"]
 /system/script/run wz-agent
 :put "Termine. Le routeur doit apparaitre en ligne sur la plateforme."

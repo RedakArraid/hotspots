@@ -44,4 +44,5 @@ set [find comment="defconf: fasttrack"] in-interface-list=LAN
 # Le VLAN 20 sort uniquement vers le hAP ax3 (ether2). La connexion peut couper quelques secondes.
 /interface/bridge/vlan/add bridge=bridge vlan-ids=20 tagged=bridge,ether2
 /interface/bridge/set [find name="bridge"] vlan-filtering=yes
+/system/script/environment/remove [find where name="wzTestPass"]
 :put "Termine."

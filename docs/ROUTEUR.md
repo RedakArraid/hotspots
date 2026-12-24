@@ -45,6 +45,12 @@ La fin est écrite dans le commentaire du ticket sur le routeur, à la première
 
 Après une coupure de courant, un MikroTik peut avoir une mauvaise heure. Les scripts attendent que l'heure soit confirmée par NTP ou par la plateforme avant de couper ou de démarrer un décompte. Un client ne perd donc pas de temps par erreur.
 
+## Ce qui a été essayé
+
+Sur RouterOS 7.25.3 virtuel (CHR), le 24 décembre 2026 : `rb5009-hotspot.rsc`, l'installation, 300 tickets, la connexion d'un client, la fin d'un ticket pendant que la plateforme était éteinte, un achat avec le paiement fictif, le blocage, la coupure, le redémarrage et `uninstall.rsc`.
+
+Pas encore essayé : le Wi-Fi du hAP ax3 (seule la syntaxe de `hap-ax3.rsc` est vérifiée), les deux appareils réels, et la liaison en HTTPS avec un vrai certificat.
+
 ## En cas de problème
 
 | Symptôme | À faire |

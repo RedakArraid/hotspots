@@ -23,6 +23,7 @@
     :while ($go && ($turn < 60)) do={
       :set go false
       :set turn ($turn + 1)
+      :set wzBusy ([:tonsec [/system/resource/get uptime]] / 1000000000)
 
       :local clock 0
       :if ($wzClock = true) do={ :set clock 1 }
@@ -142,7 +143,7 @@
                 :local dir [/ip/hotspot/profile/get [find where name=[/ip/hotspot/get $h profile]] html-directory]
                 :if (([:len [/file/find where name="$dir/login.html"]] = 0) && ([:len [/file/find where name="flash/$dir/login.html"]] > 0)) do={ :set dir "flash/$dir" }
                 :foreach page in={"login.html";"status.html"} do={
-                  /tool/fetch url="$url/agent/$page" http-header-field=$auth dst-path="$dir/$page" %%CERT%%
+                  :local got [/tool/fetch url="$url/agent/$page" http-header-field=$auth dst-path="$dir/$page" as-value %%CERT%%]
                 }
               }
             }
