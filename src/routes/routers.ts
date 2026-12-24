@@ -157,7 +157,9 @@ export default async function (app: FastifyInstance) {
       <p class="waiting" role="status">En attente du routeur…</p></section>
       <p class="muted">Cette ligne sert une seule fois et expire dans 24 heures. Elle donne accès à ce routeur : ne la partagez pas.</p>
       ${r.setup ? html`<section class="card"><p>Cette ligne crée aussi le hotspot${r.setup.ports.length ? ` sur ${r.setup.ports.join(', ')}` : ''}${r.setup.ssid ? `, avec le Wi-Fi intégré « ${r.setup.ssid} »` : ''}. Si un hotspot existe déjà, il est gardé tel quel.</p><div class="btns"><a class="btn quiet" href="?hotspot=1">Changer</a><form method="post" action="/app/routeurs/${r.id}/hotspot/annuler"><button class="linkish">Ne pas créer de hotspot</button></form></div></section>`
-      : html`<section class="card"><p>Le routeur n’a pas encore de hotspot ? La plateforme peut le créer en même temps.</p><a class="btn quiet" href="?hotspot=1">Créer aussi le hotspot</a></section>`}`)
+      : html`<section class="card"><p>Le routeur n’a pas encore de hotspot ? La plateforme peut le créer en même temps.</p><a class="btn quiet" href="?hotspot=1">Créer aussi le hotspot</a></section>`}
+      <section class="card"><h2>Réglages à distance ${r.far_wanted ? badge('ok', 'Autorisés par cette ligne') : badge('off', 'Non autorisés')}</h2><p>Permet de changer d’ici le nom du Wi-Fi, d’ajouter une deuxième connexion internet et de créer des comptes MikroTik. Sans cela, la plateforme ne gère que les tickets et le hotspot. Pour changer d’avis plus tard, il faut coller une nouvelle ligne sur le routeur.</p>
+        <form method="post" action="/app/routeurs/${r.id}/relier/distance"><input type="hidden" name="on" value="${r.far_wanted ? 0 : 1}"><button class="btn quiet">${r.far_wanted ? 'Ne pas autoriser' : 'Autoriser'}</button></form></section>`)
   })
 
   app.get('/app/routeurs/:id/etat', async (req, reply) => {
@@ -198,6 +200,7 @@ export default async function (app: FastifyInstance) {
         <a class="btn quiet" href="/p/${r.slug}">Voir la page client</a>
         <a class="btn quiet" href="/app/routeurs/${r.id}/modifier">Modifier</a>
         ${act('pages', 'Renvoyer les pages de connexion')}
+        <a class="btn quiet" href="/app/routeurs/${r.id}/distance">Réglages à distance</a>
         <a class="btn quiet" href="/app/routeurs/${r.id}/diagnostic">Diagnostic</a>
         ${act('redemarrer', 'Redémarrer', 'quiet', `Redémarrer ${r.name} ? Les clients seront coupés environ deux minutes.`)}
         <a class="btn quiet" href="/app/routeurs/${r.id}/importer">Importer depuis MikhMon</a>

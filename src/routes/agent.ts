@@ -18,10 +18,10 @@ export default async function (app: FastifyInstance) {
       const r = await one(db, `update routers set enroll_hash = null, token_hash = $2 where enroll_hash = $1 and enroll_expires > now() and deleted_at is null returning *`, sha256((req.params as any).token), sha256(secret))
       if (!r) return null
       await resync(db, r)
-      return { country: (await one(db, 'select country from orgs where id = $1', r.org_id))!.country, setup: r.setup }
+      return { country: (await one(db, 'select country from orgs where id = $1', r.org_id))!.country, setup: r.setup, far: r.far_wanted }
     })
     if (!ready) return reply.code(200).send(':error "Cette ligne a deja servi ou a expire. Ouvrez a nouveau la page Relier du routeur pour en obtenir une autre."\n')
-    return installScript(secret, providersFor(ready.country), ready.setup)
+    return installScript(secret, providersFor(ready.country), ready.setup, ready.far)
   })
 
   app.post('/agent', { bodyLimit: 128 * 1024 }, async (req, reply) => {

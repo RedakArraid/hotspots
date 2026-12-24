@@ -1,9 +1,9 @@
 import { log, notify } from './audit.ts'
 import { afterOutage, unstable } from './credit.ts'
-import { token } from './crypto.ts'
+import { open, token } from './crypto.ts'
 import { many, one, run, type Db, type Row } from './db.ts'
 import { roughly } from './format.ts'
-import { push } from './ops.ts'
+import { askInventory, push } from './ops.ts'
 import { activate } from './tickets.ts'
 
 const OPS_PER_TURN = 150
@@ -17,7 +17,7 @@ function loginHost(s: string | undefined): string | null {
 
 /**
  * Un échange avec un routeur. Corps reçu, une ligne par élément :
- *   wz1|lot confirmé|ordres refusés|version|modèle|uptime|heure sûre|hôte|connectés|version des scripts
+ *   wz1|lot confirmé|ordres refusés|version|modèle|uptime|heure sûre|hôte|connectés|version des scripts|réglages à distance|deuxième connexion
  *   C|code|commentaire du ticket      S|code|mac|ip|secondes|octets reçus|octets envoyés
  * Réponse : wz1|heure|vite|lot|  puis  numéro|ordre|valeurs|  puis  end
  */
@@ -25,17 +25,28 @@ export async function exchange(db: Db, router: Row, body: string): Promise<strin
   const lines = body.split(/\r?\n/).filter(Boolean)
   const head = (lines.shift() ?? '').split('|')
   if (head[0] !== 'wz1') throw new Error('en-tête inconnu')
-  const [, batch, failed, version, board, uptimeS, clock, host, total, agent] = head
+  const [, batch, failed, version, board, uptimeS, clock, host, total, agent, far, net = ''] = head
 
-  if (batch) {
+  const refused = (failed ?? '').split(',').map(int).filter(Boolean)
+  // Un redémarrage efface le lot de la mémoire du routeur : un ordre qu'il a annulé ensuite est
+  // refusé quand même, sinon le mauvais réglage lui serait renvoyé.
+  if (batch || refused.length) {
     await run(db, `with done as (
         update router_ops set acked_at = now(), failed = id = any($3::bigint[])
-        where router_id = $1 and sent_batch = $2 and acked_at is null returning ticket_id, failed)
+        where router_id = $1 and acked_at is null and (sent_batch = $2 or ($2 = '' and sent_batch is not null and id = any($3::bigint[]))) returning ticket_id, failed)
       update tickets set synced_at = now() where id in (select ticket_id from done where not failed)
         -- Un ticket valable partout est prêt quand tous les routeurs en ligne l'ont.
         and not exists (select 1 from router_ops o join routers r on r.id = o.router_id
           where o.ticket_id = tickets.id and o.acked_at is null and o.router_id <> $1 and r.state = 'online')`,
-    router.id, batch, (failed ?? '').split(',').map(int).filter(Boolean))
+    router.id, batch ?? '', refused)
+    // Un ordre chiffré contenait un mot de passe : il n'est pas gardé une fois appliqué.
+    const settings = await many(db, `update router_ops set line = left(line, 3) where router_id = $1 and (sent_batch = $2 or ($2 = '' and id = any($3::bigint[]) and failed)) and line ~ '^(![WA]|N)[|]' returning line, failed`, router.id, batch ?? '', refused)
+    for (const o of settings.filter((x) => x.failed)) {
+      const what = o.line.startsWith('!W') ? 'le changement de Wi-Fi' : o.line.startsWith('!A') ? 'le changement de compte MikroTik' : 'la deuxième connexion internet'
+      if (o.line.startsWith('N')) await run(db, `update routers set net2 = null where id = $1`, router.id)
+      await notify(db, router.org_id, `⚠️ ${router.name} n’a pas gardé ${what}. L’ancien réglage est en place. Le motif est dans son journal : /log/print where message~"wifizone".`)
+      await askInventory(db, router.id)
+    }
   }
 
   const active: object[] = []
@@ -67,6 +78,8 @@ export async function exchange(db: Db, router: Row, body: string): Promise<strin
     on conflict (router_id, hour) do update set peak = excluded.peak where router_hours.peak < excluded.peak`, router.id, int(total))
 
   await receiveImport(db, router, lines)
+  await receiveInventory(db, router, lines)
+  await linkChanged(db, router, NET.test(net) ? net : '')
 
   const now = Date.now()
   const uptime = int(uptimeS)
@@ -86,9 +99,9 @@ export async function exchange(db: Db, router: Row, body: string): Promise<strin
     await unstable(db, router)
   }
   await run(db, `update routers set state = 'online', state_since = case when state = 'online' then state_since else now() end,
-      last_seen = now(), version = $2, board = $3, uptime_s = $4, clock_ok = $5, login_host = $6, active_count = $7, active_list = $8, agent = $9
+      last_seen = now(), version = $2, board = $3, uptime_s = $4, clock_ok = $5, login_host = $6, active_count = $7, active_list = $8, agent = $9, far = $10, net_state = $11
     where id = $1`,
-  router.id, (version ?? '').slice(0, 40), (board ?? '').slice(0, 60), uptime, clock === '1', loginHost(host), int(total), JSON.stringify(active), int(agent))
+  router.id, (version ?? '').slice(0, 40), (board ?? '').slice(0, 60), uptime, clock === '1', loginHost(host), int(total), JSON.stringify(active), int(agent), far === '1', NET.test(net) ? net : '')
 
   // Inutile d'ajouter un ticket déjà utilisé, terminé ou supprimé.
   await run(db, `update router_ops o set acked_at = now() from tickets t
@@ -103,7 +116,32 @@ export async function exchange(db: Db, router: Row, body: string): Promise<strin
       ops.map((o) => o.id), next)
   }
   const fast = router.fast_until && router.fast_until.getTime() > now ? 1 : 0
-  return [`wz1|${Math.floor(now / 1000)}|${fast}|${next}|`, ...ops.map((o) => `${o.id}|${o.line}`), 'end', ''].join('\n')
+  return [`wz1|${Math.floor(now / 1000)}|${fast}|${next}|`, ...ops.map((o) => `${o.id}|${o.line.startsWith('!') ? open(o.line.slice(3)) : o.line}`), 'end', ''].join('\n')
+}
+
+const NET = /^[01],[01],[01]$/
+
+/** Prévient le gérant quand une connexion internet tombe ou revient. */
+async function linkChanged(db: Db, router: Row, now: string): Promise<void> {
+  if (!now || !router.net_state || now === router.net_state) return
+  const [, second, used] = now.split(',')
+  const [, second0, used0] = router.net_state.split(',')
+  const say = (text: string) => notify(db, router.org_id, text, undefined, 'link')
+  if (used !== used0) await say(used === '1' ? `🟠 ${router.name} : la connexion internet principale est coupée. La deuxième a pris le relais.` : `🟢 ${router.name} : retour à la connexion internet principale.`)
+  else if (second !== second0) await say(second === '1' ? `🟢 ${router.name} : la deuxième connexion internet fonctionne de nouveau.` : `🟠 ${router.name} : la deuxième connexion internet ne répond plus. La principale continue.`)
+}
+
+/** Wi-Fi (W), ports (E) et comptes (A) du routeur, puis Z à la fin. */
+async function receiveInventory(db: Db, router: Row, lines: string[]): Promise<void> {
+  const f = lines.map((l) => l.split('|'))
+  if (!f.some((x) => x[0] === 'Z')) return
+  const name = (s = '') => s.slice(0, 40)
+  const inventory = {
+    wifi: f.filter((x) => x[0] === 'W' && x[1] && !x[1].includes(',') && /^[0-9A-F]{2,64}$/i.test(x[4] ?? '')).slice(0, 40).map((x) => ({ name: x[1], protected: x[2] === '1', off: x[3] === '1', ssid: Buffer.from(x[4]!, 'hex').toString('utf8').replaceAll('\0', '') })),
+    ports: f.filter((x) => x[0] === 'E' && /^[\w.-]{1,40}$/.test(x[1] ?? '')).slice(0, 60).map((x) => ({ name: x[1], role: x[2], running: x[3] === '1', seen: int(x[4]) })),
+    users: f.filter((x) => x[0] === 'A' && x[1]).slice(0, 60).map((x) => ({ name: name(x[1]), group: name(x[2]), ours: x[3] === '1', off: x[4] === '1' })),
+  }
+  await run(db, 'update routers set inventory = $2, inventory_at = now() where id = $1', router.id, JSON.stringify(inventory))
 }
 
 /** Tickets et profils lus sur un routeur déjà géré par MikhMon : Q profil, U utilisateur, N position et total. */

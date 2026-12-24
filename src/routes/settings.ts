@@ -1,8 +1,9 @@
+import { randomInt } from 'node:crypto'
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import QRCode from 'qrcode'
 import { ROLES } from '../access.ts'
 import { ALERTS, log } from '../audit.ts'
-import { requireOrg, requireTeam } from '../auth.ts'
+import { requireOrg, requireTeam, throttle } from '../auth.ts'
 import { closureText, MAX_CLOSURES, minutes, syncHours } from '../closures.ts'
 import { config } from '../config.ts'
 import { countries, phoneFor, timezones } from '../countries.ts'
@@ -16,6 +17,7 @@ import { badge, field, flash, options, guideLink, page, pager } from '../layout.
 import { pushAll } from '../ops.ts'
 import { providers, providersFor } from '../payments.ts'
 import { telegramBot } from '../telegram.ts'
+import { whatsappReady } from '../whatsapp.ts'
 import { checkNewPassword } from './auth.ts'
 
 const PAY: Record<string, string> = { pending: 'En attente', paid: 'Payé', failed: 'Refusé', abandoned: 'Abandonné', review: 'À vérifier' }
@@ -118,6 +120,9 @@ export default async function (app: FastifyInstance) {
       <section class="card" id="alertes"><h2>Alertes Telegram ${o.telegram_chat_id ? badge('ok', 'Reliées') : ''}</h2>
         ${!bot ? html`<p>Les alertes ne sont pas encore configurées sur cette plateforme.</p>` : o.telegram_chat_id ? html`<p>Vous êtes prévenu quand un routeur tombe, revient, ou quand un ticket est vendu en ligne.</p><div class="btns"><form method="post" action="/app/reglages/telegram/essai"><button class="btn quiet">Envoyer un essai</button></form><form method="post" action="/app/reglages/telegram/arreter"><button class="btn quiet">Arrêter les alertes</button></form></div>`
           : html`<p>Ouvrez ce lien sur votre téléphone, puis touchez Démarrer.</p><a class="btn" href="https://t.me/${bot}?start=${code}">Relier Telegram</a>`}
+        ${whatsappReady ? html`<h2 id="whatsapp">Alertes WhatsApp ${o.whatsapp ? badge('ok', `+${o.whatsapp}`) : badge('off', 'Inactives')}</h2>${o.whatsapp ? html`<form method="post" action="/app/reglages/whatsapp/arreter"><button class="btn quiet">Arrêter sur WhatsApp</button></form>`
+          : o.whatsapp_pending && o.whatsapp_code_until > new Date() ? html`<form method="post" action="/app/reglages/whatsapp/confirmer" class="form">${field('Code reçu sur WhatsApp', html`<input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required>`, `Envoyé au +${o.whatsapp_pending}. Il est valable 15 minutes.`)}<button class="btn">Confirmer</button></form>`
+          : html`<form method="post" action="/app/reglages/whatsapp" class="form">${field('Numéro WhatsApp', html`<input name="phone" type="tel" value="${o.phone ? `+${o.phone}` : ''}" required>`, 'Un code de vérification y sera envoyé.')}<label class="check"><input type="checkbox" name="agree" value="1" required><span>J’accepte de recevoir ces alertes sur ce numéro</span></label><button class="btn">Recevoir le code</button></form>`}` : ''}
         <details><summary>Choisir les alertes envoyées</summary><form method="post" action="/app/reglages/alertes" class="form">${Object.entries(ALERTS).map(([k, label]) => html`<label class="check"><input type="checkbox" name="on" value="${k}" ${o.muted.includes(k) ? '' : raw('checked')}><span>${label}</span></label>`)}
           <p class="muted">Une alerte décochée reste visible dans la page Alertes. Les messages sur votre abonnement et votre sécurité partent toujours.</p><button class="btn quiet">Enregistrer</button></form></details></section>
       <section class="card" id="fermetures"><h2>Fermetures du Wi-Fi</h2><p>Chaque jour, pendant ces heures, vos routeurs coupent les clients et refusent les connexions, même sans internet. Un ticket jamais utilisé reste neuf. Un ticket déjà commencé garde sa date de fin.</p>
@@ -149,7 +154,7 @@ export default async function (app: FastifyInstance) {
   app.post('/app/reglages/alertes', async (req, reply) => {
     const on = [body(req).on ?? []].flat()
     await run(pool, 'update orgs set muted = $2 where id = $1', req.org.id, Object.keys(ALERTS).filter((k) => !on.includes(k)))
-    await log(pool, req.org.id, req.user.email, 'Choix des alertes Telegram modifié.')
+    await log(pool, req.org.id, req.user.email, 'Choix des alertes modifié.')
     flash(reply, 'Choix des alertes enregistré.')
     return reply.redirect('/app/reglages#alertes')
   })
@@ -201,6 +206,39 @@ export default async function (app: FastifyInstance) {
     await run(pool, 'insert into outbox (chat_id, text) select telegram_chat_id, $2 from orgs where id = $1 and telegram_chat_id is not null', req.org.id, `Essai réussi : les alertes de « ${req.org.name} » arrivent ici.`)
     flash(reply, 'Message d’essai envoyé.')
     return reply.redirect('/app/reglages')
+  })
+  app.post('/app/reglages/whatsapp', { config: { rateLimit: { max: 5, timeWindow: '1 hour' } } }, async (req, reply) => {
+    if (!whatsappReady) throw new UserError('Les alertes WhatsApp ne sont pas réglées sur cette plateforme.')
+    const b = body(req)
+    if (b.agree !== '1') throw new UserError('Cochez la case pour accepter de recevoir ces alertes.')
+    const phone = phoneFor(req.org.country, text(b, 'phone', 'Numéro WhatsApp', 30))
+    if (!phone) throw new UserError('Ce numéro de téléphone n’est pas valable. Ajoutez l’indicatif du pays.')
+    const code = String(randomInt(1e6)).padStart(6, '0')
+    await tx(async (db) => {
+      await run(db, `update orgs set whatsapp_pending = $2, whatsapp_code = $3, whatsapp_code_until = now() + interval '15 minutes' where id = $1`, req.org.id, phone, sha256(`${req.org.id}:${code}`))
+      await run(db, 'insert into outbox (whatsapp, text) values ($1, $2)', phone, `Votre code pour recevoir les alertes de « ${req.org.name} » : ${code}. Si vous n’avez rien demandé, ignorez ce message.`)
+    })
+    flash(reply, 'Code envoyé sur WhatsApp.')
+    return reply.redirect('/app/reglages#alertes')
+  })
+  app.post('/app/reglages/whatsapp/confirmer', async (req, reply) => {
+    const limit = throttle(`whatsapp:${req.org.id}`)
+    const o = req.org
+    if (!o.whatsapp_pending || !(o.whatsapp_code_until > new Date()) || sha256(`${o.id}:${String(body(req).code ?? '').trim()}`) !== o.whatsapp_code) {
+      limit.fail()
+      throw new UserError('Ce code est faux ou trop ancien.')
+    }
+    limit.clear()
+    await run(pool, `update orgs set whatsapp = whatsapp_pending, whatsapp_pending = '', whatsapp_code = '', whatsapp_code_until = null where id = $1`, o.id)
+    await log(pool, o.id, req.user.email, `Alertes WhatsApp reliées au +${o.whatsapp_pending}.`)
+    flash(reply, 'Les alertes arriveront aussi sur WhatsApp.')
+    return reply.redirect('/app/reglages#alertes')
+  })
+  app.post('/app/reglages/whatsapp/arreter', async (req, reply) => {
+    await run(pool, `update orgs set whatsapp = '' where id = $1`, req.org.id)
+    await log(pool, req.org.id, req.user.email, 'Alertes WhatsApp arrêtées.')
+    flash(reply, 'Alertes WhatsApp arrêtées.')
+    return reply.redirect('/app/reglages#alertes')
   })
   app.post('/app/reglages/telegram/arreter', async (req, reply) => {
     await run(pool, 'update orgs set telegram_chat_id = null where id = $1', req.org.id)

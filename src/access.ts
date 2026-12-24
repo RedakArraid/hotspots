@@ -7,7 +7,7 @@ export const ROLES: Record<string, [name: string, help: string]> = {
   reader: ['Lecture seule', 'Voit les ventes et les routeurs, sans rien modifier.'],
 }
 
-const OWNER = /^\/app\/(abonnement|en-ligne|associes|reglages|parrainage|export|premiers-pas|aide\/acces)(\/|$)/
+const OWNER = /^\/app\/(abonnement|en-ligne|associes|reglages|parrainage|export|premiers-pas|aide\/acces|routeurs\/\d+\/distance\/comptes)(\/|$)/
 /** Touche tous les routeurs à la fois : fermé à une personne limitée à certains d'entre eux. */
 const WIDE = /^\/app\/(vendeurs|journal|clients|alertes|page-connexion|services|routeurs\/(appareils|nouveau|groupe))(\/|$)/
 const TECH = /^\/app\/(routeurs|connectes|guides|alertes)(\/|$)/

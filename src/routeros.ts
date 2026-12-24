@@ -5,6 +5,7 @@ import { config, secure } from './config.ts'
 const file = (name: string) => readFileSync(new URL(`../routeros/agent/${name}`, import.meta.url), 'utf8')
 const tpl = {
   hotspot: file('hotspot.rsc'), install: file('install.rsc'), agent: file('wz-agent.rsc'), tick: file('wz-tick.rsc'), login: file('wz-login.rsc'),
+  net: file('wz-net.rsc'), netOff: file('wz-net-off.rsc'), watch: file('wz-watch.rsc'),
 }
 
 /** Chaîne RouterOS entre guillemets, au format de /export. */
@@ -20,7 +21,7 @@ const PAYMENT_HOSTS: Record<string, string[]> = {
 
 export interface Setup { ports: string[]; ssid: string }
 
-export function installScript(routerToken: string, providers: string[], setup: Setup | null = null): string {
+export function installScript(routerToken: string, providers: string[], setup: Setup | null = null, far = false): string {
   const cert = secure ? 'check-certificate=yes' : ''
   const host = new URL(config.publicUrl).hostname
   const garden = [
@@ -39,6 +40,7 @@ export function installScript(routerToken: string, providers: string[], setup: S
     LOGIN: rosQuote(tpl.login),
     TICK: rosQuote(tpl.tick),
     AGENT: rosQuote(fill(tpl.agent, { URL: config.publicUrl, TOKEN: routerToken, CERT: cert })),
+    NET: rosQuote(tpl.net), NETOFF: rosQuote(tpl.netOff), WATCH: rosQuote(tpl.watch), FAR: far ? 'reglages' : '',
     GARDEN: garden,
   })
 }

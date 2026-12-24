@@ -297,7 +297,7 @@ input[type=radio] { width: 20px; height: 20px; flex: none; margin: 0; accent-col
 
 /* Adaptation aux écrans. Téléphone jusqu'à 600 px, tablette jusqu'à 1100 px, grand écran à partir de 1800 px. */
 .app, .gate { min-height: 100dvh; }
-table .code { overflow-wrap: anywhere; } .nowrap { white-space: nowrap; } .rows + .form { margin-top: 22px; }
+table .code { overflow-wrap: anywhere; } .nowrap { white-space: nowrap; } .rows + .form { margin-top: 22px; } .lead-in { margin-bottom: 16px; } .after { margin-top: 14px; }
 .pair > *, .field > * { min-width: 0; }
 
 /* Au doigt : zones plus hautes, et 16 px dans les champs pour que l'iPhone ne zoome pas. */

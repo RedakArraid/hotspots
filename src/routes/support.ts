@@ -17,6 +17,14 @@ const STATUS: Record<string, ReturnType<typeof badge>> = { open: badge('wait', '
 /** Suites possibles après une réponse de l'équipe. */
 const NEXT: [string, string][] = [['answered', 'J’attends sa réponse'], ['in_progress', 'L’équipe y travaille'], ['to_confirm', 'C’est fait, au gérant de confirmer'], ['closed', 'Terminée']]
 
+const STATES: [string, string][] = [['', 'Tous les états'], ['open', 'En attente de l’équipe'], ['in_progress', 'En cours'], ['to_confirm', 'À confirmer'], ['answered', 'Réponse reçue'], ['closed', 'Terminées']]
+/** Recherche dans le sujet et les messages, et état choisi. */
+function filter(q: Record<string, string | undefined>) {
+  const search = (q.q ?? '').trim().slice(0, 80)
+  return { search, like: `%${search.replace(/[%_\\]/g, '\\$&')}%`, state: STATES.some(([k]) => k === q.etat) ? q.etat! : '' }
+}
+const filterForm = (f: ReturnType<typeof filter>, placeholder: string, extra: unknown = '') => html`<form class="filters" method="get">${extra}<input name="q" type="search" value="${f.search}" placeholder="${placeholder}" aria-label="Chercher une demande"><select name="etat" aria-label="État">${options(STATES, f.state)}</select><button class="btn quiet">Chercher</button></form>`
+
 const thread = (messages: Row[], tz: string) => html`<section class="talk">${messages.map((m) => html`<article class="${m.from_team ? 'team' : ''}"><small>${m.from_team ? `Équipe, ${m.author}` : m.author} · ${when(m.at, tz)}</small><p>${m.body}</p></article>`)}</section>`
 const messagesOf = (requestId: number) => many(pool, 'select * from support_messages where request_id = $1 order by id', requestId)
 
@@ -26,13 +34,17 @@ export default async function (app: FastifyInstance) {
 
   app.get('/app/aide', async (req, reply) => {
     const kind = query(req).type === 'service' ? 'service' : 'support'
+    const f = filter(query(req))
     const [list, counts] = await Promise.all([
-      many(pool, `select s.*, u.name agent from support_requests s left join users u on u.id = s.assigned_to where s.org_id = $1 and s.kind = $2 order by s.status = 'closed', s.status <> 'to_confirm', s.updated_at desc limit 50`, req.org.id, kind),
+      many(pool, `select s.*, u.name agent from support_requests s left join users u on u.id = s.assigned_to where s.org_id = $1 and s.kind = $2 and ($3 = '' or s.subject ilike $4 or exists (select 1 from support_messages m where m.request_id = s.id and m.body ilike $4)) and ($5 = '' or s.status = $5)
+        order by s.status = 'closed', s.status <> 'to_confirm', s.updated_at desc limit 50`, req.org.id, kind, f.search, f.like, f.state),
       one(pool, `select count(*) filter (where kind = 'support') support, count(*) filter (where kind = 'service') service from support_requests where org_id = $1`, req.org.id),
     ])
     const allowed = req.org.support_until > new Date()
     return page(req, reply, 'Assistance', html`<p>Cherchez d’abord dans les <a href="/app/guides">guides</a> : première installation, MikhMon, ticket qui ne marche pas, coupures.</p>
       ${counts!.service ? html`<div class="pills"><a class="pill" href="/app/aide" ${kind === 'support' ? raw('aria-current="true"') : ''}>Questions <span class="cnt">${counts!.support}</span></a><a class="pill" href="/app/aide?type=service" ${kind === 'service' ? raw('aria-current="true"') : ''}>Services <span class="cnt">${counts!.service}</span></a></div>` : ''}
+      ${(kind === 'service' ? counts!.service : counts!.support) ? filterForm(f, 'Mot du sujet ou d’un message', kind === 'service' ? html`<input type="hidden" name="type" value="service">` : '') : ''}
+      ${!list.length && (f.search || f.state) ? html`<p>Aucune demande ne correspond.</p>` : ''}
       ${list.length ? html`<section class="card"><h2>Vos demandes</h2><ul class="rows">${list.map((s) => html`<li><div><a href="/app/aide/${s.id}"><b>${s.subject}</b></a><small>${s.agent ? `Suivie par ${s.agent}` : 'Pas encore attribuée'} · ${when(s.updated_at, req.org.timezone)}</small></div>${STATUS[s.status]}</li>`)}</ul></section>` : ''}
       <form method="post" class="form card"><h2>Écrire à l’équipe</h2>${field('Sujet', html`<input name="subject" required maxlength="100">`)}${field('Message', html`<textarea name="body" rows="6" required maxlength="4000"></textarea>`)}<button class="btn">Envoyer</button></form>
       ${req.user.role === 'owner' ? html`<section class="card"><h2>Laisser l’équipe ouvrir votre compte ${allowed ? badge('ok', `Jusqu’au ${when(req.org.support_until, req.org.timezone)}`) : badge('off', 'Fermé')}</h2><p>Utile pour un dépannage. L’équipe voit et modifie vos tickets et vos routeurs, mais ni votre clé de paiement, ni vos accès. Tout est noté dans votre journal.</p>
@@ -120,8 +132,11 @@ export async function team(app: FastifyInstance) {
   })
 
   app.get('/equipe/aide', async (req, reply) => {
-    const list = await many(pool, `select s.*, o.name org, u.name agent from support_requests s join orgs o on o.id = s.org_id left join users u on u.id = s.assigned_to order by s.status <> 'open', s.updated_at limit 200`)
-    return page(req, reply, 'Demandes', list.length ? html`<section class="card"><ul class="rows">${list.map((s) => html`<li><div><a href="/equipe/aide/${s.id}"><b>${s.subject}</b></a><small>${s.org} · ${s.kind === 'service' ? 'Service · ' : ''}${s.agent ?? 'Pas attribuée'} · ${s.status === 'open' ? `attend depuis ${roughly((Date.now() - s.updated_at) / 1000)}` : when(s.updated_at, 'UTC')}</small></div>${STATUS[s.status]}</li>`)}</ul></section>` : empty('Aucune demande', 'Les messages des gérants arriveront ici.'))
+    const f = filter(query(req))
+    const list = await many(pool, `select s.*, o.name org, u.name agent from support_requests s join orgs o on o.id = s.org_id left join users u on u.id = s.assigned_to
+      where ($1 = '' or s.subject ilike $2 or o.name ilike $2 or exists (select 1 from support_messages m where m.request_id = s.id and m.body ilike $2)) and ($3 = '' or s.status = $3)
+      order by s.status <> 'open', case when s.status = 'open' then s.updated_at end, s.updated_at desc limit 200`, f.search, f.like, f.state)
+    return page(req, reply, 'Demandes', html`${list.length || f.search || f.state ? filterForm(f, 'Activité, sujet ou message') : ''}${list.length ? html`<section class="card"><ul class="rows">${list.map((s) => html`<li><div><a href="/equipe/aide/${s.id}"><b>${s.subject}</b></a><small>${s.org} · ${s.kind === 'service' ? 'Service · ' : ''}${s.agent ?? 'Pas attribuée'} · ${s.status === 'open' ? `attend depuis ${roughly((Date.now() - s.updated_at) / 1000)}` : when(s.updated_at, 'UTC')}</small></div>${STATUS[s.status]}</li>`)}</ul></section>` : f.search || f.state ? html`<p>Aucune demande ne correspond.</p>` : empty('Aucune demande', 'Les messages des gérants arriveront ici.')}`)
   })
   app.get('/equipe/aide/:id', async (req, reply) => {
     const s = await getRequest(req)

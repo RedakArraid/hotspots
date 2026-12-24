@@ -2,13 +2,18 @@ import { hoursLine } from './closures.ts'
 import { many, one, run, type Db, type Row } from './db.ts'
 
 /** Version des scripts installés sur les routeurs. À augmenter quand un ordre change. */
-export const AGENT_VERSION = 3
+export const AGENT_VERSION = 4
 
 const ros = (kbps: number) => (kbps % 1000 === 0 ? `${kbps / 1000}M` : `${kbps}k`)
 export const profileName = (planId: number) => `wz${planId}`
 
 export async function push(db: Db, routerId: number, line: string): Promise<void> {
   await run(db, 'insert into router_ops (router_id, line) values ($1, $2)', routerId, line)
+}
+
+/** Demande au routeur ses Wi-Fi, ses ports et ses comptes MikroTik. */
+export async function askInventory(db: Db, routerId: number): Promise<void> {
+  if (!await one(db, `select 1 from router_ops where router_id = $1 and line = 'J|' and sent_batch is null and acked_at is null`, routerId)) await push(db, routerId, 'J|')
 }
 
 export const planLine = (p: Row) => `P|${profileName(p.id)}|${ros(p.up_kbps)}/${ros(p.down_kbps)}|${p.devices}|${p.lock_device ? 1 : 0}|`
@@ -68,4 +73,8 @@ export async function resync(db: Db, router: Row): Promise<void> {
   }
   await run(db, `update tickets set synced_at = null where router_id = $1 and not everywhere and status in ('new','active')`, router.id)
   await pushTickets(db, 'router_id', router.id)
+  if (router.far_wanted) {
+    if (router.net2) await push(db, router.id, `N|${router.net2.mode}|${router.net2.port}|`)
+    await askInventory(db, router.id)
+  }
 }

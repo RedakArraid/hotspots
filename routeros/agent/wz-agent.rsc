@@ -1,7 +1,7 @@
 # Echange avec la plateforme. Lance toutes les 10 s, n'appelle que toutes les 30 s
 # sauf si la plateforme demande d'aller vite (achat en cours).
 :global wzBusy; :global wzBatch; :global wzFail; :global wzClock
-:global wzCount; :global wzFast; :global wzDown
+:global wzCount; :global wzFast; :global wzDown; :global wzNet
 :local url "%%URL%%"
 :local auth "Content-Type: text/plain,X-Router-Token: %%TOKEN%%"
 
@@ -20,6 +20,11 @@
   :local update false
   # Position de lecture des tickets deja presents (import), ou vide
   :local imp ""
+  # Etat du reseau demande par la plateforme
+  :local inv false
+  # Reglages a distance : permis seulement si le gerant l'a choisi en reliant ce routeur
+  :local far 0
+  :if ([/system/scheduler/get [find where name="wz-agent"] comment] = "reglages") do={ :set far 1 }
   :onerror err in={
     :local go true
     :local turn 0
@@ -96,14 +101,72 @@
         :set imp ""
       }
 
+      # Wi-Fi, ports et comptes MikroTik, pour la page Reglages a distance
+      :if ($inv) do={
+        :onerror e in={
+          :foreach i in=[/interface/wifi/find where !dynamic] do={
+            :local g [/interface/wifi/get $i]
+            :local cfg ""
+            :if ([:len ($g->"configuration")] > 0) do={ :set cfg [/interface/wifi/configuration/get [find where name=($g->"configuration")]] }
+            :local ssid ($g->"configuration.ssid")
+            :if ([:len $ssid] = 0) do={ :set ssid ($cfg->"ssid") }
+            :local mode ($g->"configuration.mode")
+            :if ([:len $mode] = 0) do={ :set mode ($cfg->"mode") }
+            :local sec ($g->"security")
+            :if ([:len $sec] = 0) do={ :set sec ($cfg->"security") }
+            :local key [:len ($g->"security.passphrase")]
+            :if ($key = 0) do={ :set key [:len ($cfg->"security.passphrase")] }
+            :if (($key = 0) && ([:len $sec] > 0)) do={ :set key [:len [/interface/wifi/security/get [find where name=$sec] passphrase]] }
+            :local prot 0
+            :if ($key > 0) do={ :set prot 1 }
+            :local off 0
+            :if (($g->"disabled") = true) do={ :set off 1 }
+            :if (([:len $ssid] > 0) && !($mode~"station")) do={ :set lines ($lines . "W|" . ($g->"name") . "|" . $prot . "|" . $off . "|" . [:convert $ssid to=hex] . "\n") }
+          }
+        } do={}
+        :foreach i in=[/interface/ethernet/find] do={
+          :local p [/interface/ethernet/get $i name]
+          :local role "libre"
+          :foreach b in=[/interface/bridge/port/find where interface=$p disabled=no] do={
+            :set role "pont"
+            :if ([:len [/ip/hotspot/find where interface=[/interface/bridge/port/get $b bridge]]] > 0) do={ :set role "clients" }
+          }
+          :if ([:len [/ip/address/find where interface=$p]] > 0) do={ :set role "adresse" }
+          :if ([:len [/ip/hotspot/find where interface=$p]] > 0) do={ :set role "clients" }
+          :if (([:len [/ip/dhcp-client/find where interface=$p]] > 0) || ([:len [/interface/list/member/find where interface=$p list=WAN]] > 0) || ([:len [/interface/pppoe-client/find where interface=$p]] > 0)) do={ :set role "internet" }
+          :if ([:len [/ip/dhcp-client/find where interface=$p comment="wifizone-net2"]] > 0) do={ :set role "net2" }
+          :local run 0
+          :if ([/interface/ethernet/get $i running] = true) do={ :set run 1 }
+          :local seen 0
+          :onerror e in={ :set seen [:len [/interface/bridge/host/find where on-interface=$p !local]] } do={}
+          :set lines ($lines . "E|" . $p . "|" . $role . "|" . $run . "|" . $seen . "\n")
+        }
+        :foreach i in=[/user/find] do={
+          :local g [/user/get $i]
+          :local ours 0
+          :if (($g->"comment") = "wifizone") do={ :set ours 1 }
+          :local off 0
+          :if (($g->"disabled") = true) do={ :set off 1 }
+          :set lines ($lines . "A|" . ($g->"name") . "|" . ($g->"group") . "|" . $ours . "|" . $off . "\n")
+        }
+        :set lines ($lines . "Z|\n")
+        :set inv false
+      }
+
       :local up2 ([:tonsec [/system/resource/get uptime]] / 1000000000)
-      :local body ("wz1|" . $wzBatch . "|" . $wzFail . "|" . [/system/resource/get version] . "|" . [/system/resource/get board-name] . "|" . $up2 . "|" . $clock . "|" . $host . "|" . $total . "|3\n" . $lines)
+      :local body ("wz1|" . $wzBatch . "|" . $wzFail . "|" . [/system/resource/get version] . "|" . [/system/resource/get board-name] . "|" . $up2 . "|" . $clock . "|" . $host . "|" . $total . "|4|" . $far . "|" . $wzNet . "\n" . $lines)
       :local r ([/tool/fetch url="$url/agent" http-method=post http-header-field=$auth http-data=$body output=user as-value %%CERT%%]->"data")
       :if ([:pick $r 0 4] != "wz1|") do={ :error "reponse inattendue de la plateforme" }
       :if ([:typeof [:find $r "\nend\n"]] = "nil") do={ :error "reponse incomplete de la plateforme" }
       :set wzFail ""
       :set wzBatch ""
       :if ($wzDown = true) do={ :set wzDown false; :log info "wifizone: liaison retablie" }
+      # La plateforme repond apres un changement de reseau : il est garde
+      :if ([:len [/system/scheduler/find where name="wz-undo"]] > 0) do={
+        /system/scheduler/remove [find where name="wz-undo"]
+        /system/script/remove [find where name="wz-undo"]
+        :log info "wifizone: changement de reseau confirme"
+      }
 
       # La plateforme a enregistre ces tickets
       :foreach i in=$done do={
@@ -210,6 +273,96 @@
             :if ($op = "R") do={ :set reboot true }
             :if ($op = "V") do={ :set update true }
             :if ($op = "M") do={ :set imp $x }
+            :if ($op = "J") do={ :set inv true }
+            :if (($op = "W") || ($op = "A") || (($op = "N") && ([:len $x] > 0))) do={ :if ($far != 1) do={ :error "reglages a distance non permis sur ce routeur" } }
+            # W : nom et mot de passe d'un Wi-Fi, en hexadecimal, puis ses interfaces
+            :if ($op = "W") do={
+              :local undo ""
+              :foreach p in=[:toarray ($f->4)] do={
+                :local i [/interface/wifi/find where name=$p]
+                :if ([:len $i] != 1) do={ :error "Wi-Fi $p introuvable" }
+                :local q ("/interface/wifi/set [find where name=[:convert \"" . [:convert $p to=hex] . "\" from=hex]] ")
+                :local u ("/interface/wifi/unset [find where name=[:convert \"" . [:convert $p to=hex] . "\" from=hex]] ")
+                :local old [/interface/wifi/get $i configuration.ssid]
+                :if ([:len $old] > 0) do={ :set undo ($undo . $q . "configuration.ssid=[:convert \"" . [:convert $old to=hex] . "\" from=hex]\n") } else={ :set undo ($undo . $u . "configuration.ssid\n") }
+                :if ([:len ($f->3)] > 0) do={
+                  :set old [/interface/wifi/get $i security.passphrase]
+                  :if ([:len $old] > 0) do={ :set undo ($undo . $q . "security.passphrase=[:convert \"" . [:convert $old to=hex] . "\" from=hex]\n") } else={ :set undo ($undo . $u . "security.passphrase\n") }
+                }
+              }
+              /system/script/remove [find where name="wz-undo"]
+              /system/scheduler/remove [find where name="wz-undo"]
+              /system/script/add name=wz-undo policy=read,write,test,policy comment=$id source=$undo
+              /system/scheduler/add name=wz-undo interval=1m start-time=startup policy=read,write,test,policy comment=0 on-event="/system/script/run wz-watch"
+              :foreach p in=[:toarray ($f->4)] do={
+                /interface/wifi/set [find where name=$p] configuration.ssid=[:convert $x from=hex]
+                :if ([:len ($f->3)] > 0) do={ /interface/wifi/set [find where name=$p] security.passphrase=[:convert ($f->3) from=hex] }
+              }
+              :log info "wifizone: Wi-Fi modifie a distance"
+              :delay 5s
+            }
+            # A : comptes MikroTik crees par la plateforme, et eux seuls
+            :if ($op = "A") do={
+              :local n ($f->3)
+              :local had [/user/find where name=$n]
+              :if (([:len $had] > 0) && ([/user/get $had comment] != "wifizone")) do={ :error "le compte $n n'a pas ete cree par la plateforme" }
+              :if (($x = "+") && ([:len $had] = 0)) do={
+                :if ((($f->5) != "read") && (($f->5) != "write")) do={ :error "droits non permis" }
+                /user/add name=$n group=($f->5) password=[:convert ($f->4) from=hex] comment="wifizone"
+              }
+              :if (($x = "=") && ([:len $had] > 0)) do={ /user/set $had password=[:convert ($f->4) from=hex] }
+              :if (($x = "-") && ([:len $had] > 0)) do={ /user/remove $had }
+              :log info "wifizone: compte MikroTik $n modifie a distance"
+            }
+            # N : deuxieme connexion internet. Vide : la retirer
+            :if (($op = "N") && ([:len $x] = 0)) do={ /system/script/run wz-net-off }
+            :if (($op = "N") && ([:len $x] > 0)) do={
+              :local p ($f->3)
+              :local now ""
+              :foreach i in=[/system/scheduler/find where name="wz-net"] do={ :set now [:tostr [/system/scheduler/get $i comment]] }
+              :if ([:pick $now 0 ([:len $p] + 2)] != "$x,$p") do={
+                :if ([:len $now] > 0) do={ /system/script/run wz-net-off }
+                :if ([:len [/interface/ethernet/find where name=$p]] = 0) do={ :error "le port $p n'existe pas" }
+                :if (([:len [/ip/dhcp-client/find where interface=$p]] > 0) || ([:len [/interface/list/member/find where interface=$p list=WAN]] > 0) || ([:len [/interface/pppoe-client/find where interface=$p]] > 0)) do={ :error "le port $p recoit deja internet" }
+                :if (([:len [/ip/address/find where interface=$p]] > 0) || ([:len [/interface/vlan/find where interface=$p]] > 0)) do={ :error "le port $p sert deja a un reseau" }
+                :local b [/interface/bridge/port/find where interface=$p disabled=no]
+                :local inb 0
+                :if ([:len $b] > 0) do={
+                  :set inb 1
+                  :if ([:len [/ip/hotspot/find where interface=[/interface/bridge/port/get $b bridge]]] > 0) do={ :error "le port $p sert aux clients" }
+                  :foreach m in=[/interface/bridge/host/find where on-interface=$p !local] do={
+                    :if ([:len [/ip/hotspot/host/find where mac-address=[/interface/bridge/host/get $m mac-address]]] > 0) do={ :error "des clients du Wi-Fi passent par le port $p" }
+                  }
+                }
+                :if ($x = "p") do={ :if ([:len [/ip/firewall/filter/find where action=fasttrack-connection disabled=no dynamic=no !in-interface-list]] > 0) do={ :error "une regle FastTrack sans liste d'interfaces empeche le partage" } }
+                /system/script/remove [find where name="wz-undo"]
+                /system/scheduler/remove [find where name="wz-undo"]
+                /system/script/add name=wz-undo policy=read,write,test,policy comment=$id source="/system/script/run wz-net-off"
+                /system/scheduler/add name=wz-undo interval=1m start-time=startup policy=read,write,test,policy comment=0 on-event="/system/script/run wz-watch"
+                :onerror bad in={
+                  /system/scheduler/add name=wz-net interval=30s start-time=startup disabled=yes policy=read,write,test,policy comment="$x,$p,$inb" on-event="/system/script/run wz-net"
+                  :if ($inb = 1) do={ /interface/bridge/port/disable $b }
+                  # Rien n'entre par cette connexion
+                  :local top [/ip/firewall/filter/find where dynamic=no]
+                  :foreach c in={"input";"forward"} do={
+                    :local new [/ip/firewall/filter/add chain=$c action=drop connection-state=new in-interface=$p comment="wifizone-net2"]
+                    :if ([:len $top] > 0) do={ /ip/firewall/filter/move $new destination=($top->0) }
+                  }
+                  :if ([:len [/interface/list/find where name=WAN]] > 0) do={ /interface/list/member/add list=WAN interface=$p comment="wifizone-net2" }
+                  /ip/firewall/nat/add chain=srcnat action=masquerade out-interface=$p comment="wifizone-net2"
+                  /ip/dhcp-client/add interface=$p add-default-route=no use-peer-ntp=no disabled=no comment="wifizone-net2"
+                  :if ($x = "p") do={
+                    /routing/table/add name=wz-net2 fib comment="wifizone-net2"
+                    :foreach h in=[/ip/hotspot/find where disabled=no] do={
+                      /ip/firewall/mangle/add chain=prerouting action=mark-routing new-routing-mark=wz-net2 passthrough=yes in-interface=[/ip/hotspot/get $h interface] hotspot=auth dst-address-type=!local per-connection-classifier=src-address:2/0 comment="wifizone-net2"
+                    }
+                  }
+                  /system/scheduler/enable [find where name="wz-net"]
+                } do={ /system/script/run wz-net-off; :error $bad }
+                :log info "wifizone: deuxieme connexion internet sur $p"
+                :delay 12s
+              }
+            }
           } do={
             :log warning "wifizone: ordre $id ($op) refuse : $e"
             :set wzFail ($wzFail . $id . ",")

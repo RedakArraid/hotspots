@@ -25,6 +25,11 @@ export const config = {
   testPayments: process.env.ALLOW_TEST_PAYMENTS === '1',
   telegramToken: process.env.TELEGRAM_BOT_TOKEN || '',
   telegramApi: process.env.TELEGRAM_API || 'https://api.telegram.org',
+  /** Alertes WhatsApp par l'API officielle de Meta : jeton, identifiant du numéro d'envoi et modèle approuvé. */
+  whatsapp: {
+    token: process.env.WHATSAPP_TOKEN || '', phoneId: process.env.WHATSAPP_PHONE_ID || '', template: process.env.WHATSAPP_TEMPLATE || '',
+    lang: process.env.WHATSAPP_LANG || 'fr', api: process.env.WHATSAPP_API || 'https://graph.facebook.com/v23.0',
+  },
   /** Envoi des e-mails, par exemple smtps://utilisateur:motdepasse@smtp.exemple.com. */
   smtpUrl: process.env.SMTP_URL || '',
   mailFrom: process.env.MAIL_FROM || '',

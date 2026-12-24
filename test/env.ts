@@ -43,11 +43,12 @@ const othersServer = createServer(async (req, res) => {
   return t ? send(200, path.startsWith('/v1') ? { 'v1/transaction': t } : { status: true, data: t }) : send(404, {})
 })
 
-export const telegram = { sent: [] as { chat_id: string; text: string }[], updates: [] as any[] }
+export const telegram = { sent: [] as { chat_id: string; text: string }[], updates: [] as any[], whatsapp: [] as any[] }
 const telegramServer = createServer(async (req, res) => {
   const body = JSON.parse(await read(req) || '{}')
   let result: unknown = true
   if (req.url!.endsWith('/getMe')) result = { username: 'essai_bot' }
+  if (req.url === '/wa/123/messages') telegram.whatsapp.push(body)
   if (req.url!.endsWith('/sendMessage')) telegram.sent.push(body)
   if (req.url!.endsWith('/getUpdates')) { result = telegram.updates.splice(0); await new Promise((r) => setTimeout(r, 50)) }
   res.writeHead(200, { 'content-type': 'application/json' })
@@ -89,6 +90,7 @@ Object.assign(process.env, {
   DATABASE_URL: admin.replace(/\/[^/]*$/, `/${name}`),
   PAWAPAY_SANDBOX_API: await listen(pawaServer), PAWAPAY_LIVE_API: `http://127.0.0.1:${(pawaServer.address() as AddressInfo).port}`, TELEGRAM_API: await listen(telegramServer), TELEGRAM_BOT_TOKEN: 'essai',
   FEDAPAY_SANDBOX_API: await listen(othersServer), PAYSTACK_API: `http://127.0.0.1:${(othersServer.address() as AddressInfo).port}`, FEDAPAY_LIVE_API: `http://127.0.0.1:${(othersServer.address() as AddressInfo).port}`,
+  WHATSAPP_TOKEN: 'essai', WHATSAPP_PHONE_ID: '123', WHATSAPP_TEMPLATE: 'alerte', WHATSAPP_API: `http://127.0.0.1:${(telegramServer.address() as AddressInfo).port}/wa`,
   SMTP_URL: `smtp://127.0.0.1:${(smtpServer.address() as AddressInfo).port}`, MAIL_FROM: 'Wifizone <essai@exemple.ci>',
 })
 

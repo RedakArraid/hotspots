@@ -8,6 +8,18 @@
 
 L'équipe relie le sien depuis Plateforme, Alertes de l'équipe : demandes d'aide, nouveaux comptes et abonnements payés.
 
+## Alertes WhatsApp
+
+WhatsApp n'autorise une entreprise à écrire la première qu'avec un compte professionnel et un modèle de message approuvé. Meta facture chaque message remis : ces frais sont pour l'exploitant de la plateforme.
+
+1. Sur developers.facebook.com, créez une application, ajoutez WhatsApp et enregistrez un numéro d'envoi.
+2. Dans WhatsApp Manager, créez un modèle de catégorie Utilité, en français, avec une seule variable et du texte des deux côtés. Par exemple : `Alerte de votre zone Wi-Fi : {{1}} Détails sur la plateforme.` Attendez son approbation.
+3. Créez un jeton permanent d'utilisateur système, avec le droit `whatsapp_business_messaging`.
+4. Dans `.env`, remplissez `WHATSAPP_TOKEN`, `WHATSAPP_PHONE_ID` (l'identifiant du numéro, pas le numéro) et `WHATSAPP_TEMPLATE` (le nom du modèle), puis `docker compose up -d`.
+5. Chaque gérant relie son numéro dans Réglages, Alertes. Un code lui est envoyé : sans confirmation, rien d'autre ne part.
+
+Cette liaison est écrite d'après la documentation de Meta et essayée contre un serveur simulé. **Elle n'a pas encore servi avec un vrai compte.**
+
 ## E-mails
 
 Ils servent au mot de passe oublié, aux rappels d'abonnement et aux demandes d'aide. Dans `.env`, remplissez `SMTP_URL` et `MAIL_FROM` avec les accès de votre fournisseur d'e-mail, puis relancez. Sans eux, l'équipe crée à la main les liens de nouveau mot de passe.

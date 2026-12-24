@@ -37,7 +37,7 @@ export default async function (app: FastifyInstance) {
           ${field('Modèle du routeur', html`<input name="router" maxlength="80" placeholder="RB5009, hAP ax3" required>`)}
           ${field('Précisions', html`<textarea name="notes" rows="2" maxlength="500"></textarea>`, 'Facultatif : le lieu, vos horaires.')}<button class="btn">Envoyer la demande</button></form>
         <form method="post" class="form card"><h2>Brancher plusieurs box</h2>
-          <p>Deux à quatre connexions internet sur un seul MikroTik. Si l’une tombe, les autres prennent le relais.</p>
+          <p>Deux à quatre connexions internet sur un seul MikroTik. Si l’une tombe, les autres prennent le relais. Avec deux box, vous pouvez aussi le faire vous-même depuis la page du routeur, dans « Réglages à distance ».</p>
           ${field('Nombre de connexions', html`<select name="kind">${options([2, 3, 4].map((n) => [`multi_wan_${n}`, `${n} connexions, ${price(`multi_wan_${n}`)}`]))}</select>`)}
           ${field('Modèle du routeur', html`<input name="router" maxlength="80" placeholder="hEX S, RB5009" required>`, 'Un routeur réservé à cet usage, avec un port par box et un pour la sortie.')}
           ${field('Précisions', html`<textarea name="notes" rows="2" maxlength="500" placeholder="Orange Fibre et MTN 4G"></textarea>`)}<button class="btn">Envoyer la demande</button></form>

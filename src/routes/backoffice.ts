@@ -14,6 +14,7 @@ import { badge, empty, field, flash, options, page, pager } from '../layout.ts'
 import { mailReady, sendMail } from '../mail.ts'
 import { whatsapp } from '../share.ts'
 import { bars } from './reports.ts'
+import { stepsNote } from './start.ts'
 
 /** État d'un abonnement. `soon` : finit dans les 14 jours. */
 const STATE = `case when o.suspended then 'suspended' when o.paid_until is null then 'free' when o.paid_until < current_date then 'ended' when o.billed then 'paid' else 'trial' end`
@@ -31,7 +32,7 @@ export default async function (app: FastifyInstance) {
   app.addHook('preHandler', requireTeam)
 
   app.get('/equipe', async (req, reply) => {
-    const [revenue, counts, routers, fresh, ending, waiting, review, prices, p] = await Promise.all([
+    const [revenue, counts, routers, fresh, ending, waiting, review, p] = await Promise.all([
       // Les paiements d'essai ne sont pas des revenus.
       many(pool, `select c.currency, to_char(m, 'YYYY-MM') as month, count(b.id) n, coalesce(sum(b.amount), 0)::bigint amount
         from (select distinct currency from bills where status = 'paid' and live and paid_at > now() - interval '12 months') c
@@ -45,14 +46,14 @@ export default async function (app: FastifyInstance) {
       many(pool, `select o.id, o.name, o.phone, o.paid_until, ${STATE} state from orgs o where not o.demo and not o.suspended and o.paid_until between current_date - 30 and current_date + 14 order by o.paid_until < current_date, o.paid_until limit 8`),
       many(pool, `select s.id, s.subject, s.updated_at, o.name org from support_requests s join orgs o on o.id = s.org_id where s.status = 'open' order by s.updated_at limit 6`),
       many(pool, `select b.id, b.org_id, b.amount, b.currency, o.name from bills b join orgs o on o.id = b.org_id where b.status = 'review' order by b.created_at limit 10`),
-      one(pool, 'select count(*) n from prices'), platform(),
+      platform(),
     ])
     const month = new Date().toISOString().slice(0, 7)
     const now = revenue.filter((r) => r.month === month)
     const byCurrency = [...new Set(revenue.map((r) => r.currency as string))]
     const c = counts!
     return page(req, reply, 'Tableau de bord', html`
-      ${!prices!.n || !p.pay_provider ? html`<p class="note wait">${!prices!.n ? 'Aucun prix d’abonnement n’est fixé.' : 'L’encaissement des abonnements n’est pas branché.'} Les gérants ne peuvent pas encore vous payer en ligne. <a href="/equipe/plateforme">Régler</a></p>` : !p.pay_live ? html`<p class="note wait">L’encaissement est en mode essai : aucun argent réel n’est reçu. <a href="/equipe/plateforme">Régler</a></p>` : ''}
+      ${await stepsNote(req.user, p)}
       ${review.map((b) => html`<p class="note bad">Paiement à vérifier : ${money(b.amount, unit(b.currency))} de <a href="/equipe/comptes/${b.org_id}">${b.name}</a>, référence ${b.id.slice(0, 8)}. Comparez avec le tableau de bord de votre prestataire.</p>`)}
       <section class="today"><div class="hero"><span>Abonnements encaissés en ${monthName(month, true)}</span>${now.length ? now.map((r) => html`<strong>${money(r.amount, unit(r.currency))}</strong>`) : html`<strong>0</strong>`}
         <p>${plural(now.reduce((a, r) => a + r.n, 0), 'paiement')} en ligne. Les paiements en espèces ne sont pas comptés.</p></div>

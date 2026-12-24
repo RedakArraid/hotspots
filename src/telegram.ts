@@ -2,6 +2,7 @@ import { log } from './audit.ts'
 import { config } from './config.ts'
 import { many, one, pool, run } from './db.ts'
 import { mailReady, sendMail } from './mail.ts'
+import { sendWhatsapp, whatsappReady } from './whatsapp.ts'
 
 async function api(method: string, body: object, timeoutMs = 15000): Promise<any> {
   const res = await fetch(`${config.telegramApi}/bot${config.telegramToken}/${method}`, {
@@ -21,9 +22,10 @@ export async function telegramBot(): Promise<string> {
 
 export async function flushOutbox(): Promise<void> {
   for (const m of await many(pool, `select * from outbox where sent_at is null and next_try <= now() and attempts < 12
-      and case when email is null then $1::boolean else $2::boolean end order by id limit 25`, !!config.telegramToken, mailReady)) {
+      and case when email is not null then $2::boolean when whatsapp is not null then $3::boolean else $1::boolean end order by id limit 25`, !!config.telegramToken, mailReady, whatsappReady)) {
     try {
       if (m.email) await sendMail(m.email, m.subject, m.text)
+      else if (m.whatsapp) await sendWhatsapp(m.whatsapp, m.text)
       else await api('sendMessage', { chat_id: m.chat_id, text: m.text })
       await run(pool, 'update outbox set sent_at = now() where id = $1', m.id)
     } catch (e: any) {

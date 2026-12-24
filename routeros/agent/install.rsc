@@ -9,13 +9,16 @@
 }
 
 # Le droit 'policy' est necessaire pour que les scripts partagent leurs variables globales.
-/system/scheduler/remove [find where name~"^wz-"]
+/system/scheduler/remove [find where name~"^wz-" name!="wz-net"]
 /system/script/remove [find where name~"^wz-"]
 /system/script/add name=wz-login policy=read,write,test source=%%LOGIN%%
 /system/script/add name=wz-tick policy=read,write,test,policy source=%%TICK%%
 /system/script/add name=wz-agent policy=read,write,test,policy,ftp,reboot source=%%AGENT%%
+/system/script/add name=wz-net policy=read,write,test,policy source=%%NET%%
+/system/script/add name=wz-net-off policy=read,write,test,policy source=%%NETOFF%%
+/system/script/add name=wz-watch policy=read,write,test,policy source=%%WATCH%%
 /system/scheduler/add name=wz-tick interval=1m start-time=startup policy=read,write,test,policy on-event="/system/script/run wz-tick"
-/system/scheduler/add name=wz-agent interval=10s start-time=startup policy=read,write,test,policy,ftp,reboot on-event="/system/script/run wz-agent"
+/system/scheduler/add name=wz-agent interval=10s start-time=startup policy=read,write,test,policy,ftp,reboot comment="%%FAR%%" on-event="/system/script/run wz-agent"
 
 # Comptes d'une ancienne version, sans date de fin : la plateforme les renvoie comme des tickets
 /ip/hotspot/user/remove [find where comment~"^wz,C,"]
