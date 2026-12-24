@@ -316,6 +316,7 @@ table .code { overflow-wrap: anywhere; } .nowrap { white-space: nowrap; } .rows 
   .links a { flex-direction: column; gap: 4px; padding: 9px 4px; font-size: .78rem; text-align: center; }
   .links .count { margin: 0; } .who { padding: 12px 2px 0; text-align: center; font-size: .78rem; } .who-name { overflow-wrap: anywhere; } .who a, .who .linkish { text-align: center; font-size: .78rem; } .who .linkish { width: 100%; }
   .app main { margin-left: 104px; }
+  .today dl { padding-left: 16px; padding-right: 16px; } .today dt { white-space: nowrap; }
 }
 
 @media (max-width: 600px) {
