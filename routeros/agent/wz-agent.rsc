@@ -64,7 +64,7 @@
       }
 
       :local up2 ([:tonsec [/system/resource/get uptime]] / 1000000000)
-      :local body ("wz1|" . $wzBatch . "|" . $wzFail . "|" . [/system/resource/get version] . "|" . [/system/resource/get board-name] . "|" . $up2 . "|" . $clock . "|" . $host . "|" . $total . "\n" . $lines)
+      :local body ("wz1|" . $wzBatch . "|" . $wzFail . "|" . [/system/resource/get version] . "|" . [/system/resource/get board-name] . "|" . $up2 . "|" . $clock . "|" . $host . "|" . $total . "|2\n" . $lines)
       :local r ([/tool/fetch url="$url/agent" http-method=post http-header-field=$auth http-data=$body output=user as-value %%CERT%%]->"data")
       :if ([:pick $r 0 4] != "wz1|") do={ :error "reponse inattendue de la plateforme" }
       :if ([:typeof [:find $r "\nend\n"]] = "nil") do={ :error "reponse incomplete de la plateforme" }
@@ -106,15 +106,38 @@
           :onerror e in={
             :if ($op = "P") do={
               :if ([:len [/ip/hotspot/user/profile/find where name=$x]] = 0) do={ /ip/hotspot/user/profile/add name=$x }
-              /ip/hotspot/user/profile/set [find where name=$x] rate-limit=($f->3) shared-users=[:tonum ($f->4)] on-login=[/system/script/get [find where name="wz-login"] source]
+              /ip/hotspot/user/profile/set [find where name=$x] rate-limit=($f->3) shared-users=[:tonum ($f->4)] on-login=(":local lock " . ($f->5) . "\n" . [/system/script/get [find where name="wz-login"] source])
             }
-            :if ($op = "T") do={
-              :if ([:len [/ip/hotspot/user/find where name=$x]] = 0) do={
+            # T : ajouter un ticket s'il manque. E : ajouter ou remplacer.
+            :if (($op = "T") || ($op = "E")) do={
+              :local had [/ip/hotspot/user/find where name=$x]
+              :if (($op = "E") || ([:len $had] = 0)) do={
                 :local c ("wz,N," . ($f->4))
-                :if ([:len ($f->6)] > 0) do={ :set c ("wz,R," . ($f->6) . "," . ($f->7) . ",") }
-                /ip/hotspot/user/add name=$x password=$x profile=($f->3) limit-uptime=[:totime (($f->4) . "s")] limit-bytes-total=[:tonum ($f->5)] comment=$c
+                :if ([:len ($f->6)] > 0) do={ :set c ("wz,R," . ($f->6) . "," . ($f->7) . "," . ($f->9)) }
+                :local off ($f->10)
+                :if ([:len $had] = 0) do={
+                  :local pw ($f->8)
+                  :if ([:len $pw] = 0) do={ :set pw $x }
+                  /ip/hotspot/user/add name=$x password=$pw profile=($f->3) comment=$c
+                } else={
+                  # Deja commence ici, sans que la plateforme le sache encore : garder cette fin.
+                  :if (([:len ($f->6)] = 0) && ([/ip/hotspot/user/get $had comment]~"^wz,[AR],")) do={ :set c [/ip/hotspot/user/get $had comment] }
+                }
+                :local i [/ip/hotspot/user/find where name=$x]
+                /ip/hotspot/user/set $i profile=($f->3) limit-uptime=[:totime (($f->4) . "s")] limit-bytes-total=[:tonum ($f->5)] comment=$c
+                :if ($off = "1") do={ /ip/hotspot/user/set $i disabled=yes } else={ /ip/hotspot/user/set $i disabled=no }
+                :if ([:len ($f->9)] > 0) do={ /ip/hotspot/user/set $i mac-address=($f->9) }
+                :if (($f->11) = "1") do={ /ip/hotspot/user/reset-counters $i }
               }
             }
+            # Suspendre ou retablir
+            :if ($op = "S") do={
+              :foreach i in=[/ip/hotspot/user/find where name=$x comment~"^wz,[NAR],"] do={
+                :if (($f->3) = "1") do={ /ip/hotspot/user/set $i disabled=yes } else={ /ip/hotspot/user/set $i disabled=no }
+              }
+            }
+            # Liberer l'appareil : le ticket servira au prochain telephone
+            :if ($op = "F") do={ /ip/hotspot/user/set [find where name=$x] mac-address=00:00:00:00:00:00 }
             # Supprimer : seulement un ticket jamais utilise
             :if ($op = "D") do={ /ip/hotspot/user/remove [find where name=$x comment~"^wz,N,"] }
             # Couper : le ticket ne servira plus
@@ -125,7 +148,7 @@
               }
               /ip/hotspot/user/remove [find where name=$x comment~"^wz,N,"]
             }
-            :if (($op = "C") || ($op = "K")) do={
+            :if (($op = "C") || ($op = "K") || ($op = "F") || (($op = "S") && (($f->3) = "1"))) do={
               /ip/hotspot/cookie/remove [find where user=$x]
               /ip/hotspot/active/remove [find where user=$x]
             }

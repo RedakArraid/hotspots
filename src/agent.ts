@@ -15,7 +15,7 @@ function loginHost(s: string | undefined): string | null {
 
 /**
  * Un échange avec un routeur. Corps reçu, une ligne par élément :
- *   wz1|lot confirmé|ordres refusés|version|modèle|uptime|heure sûre|hôte|connectés
+ *   wz1|lot confirmé|ordres refusés|version|modèle|uptime|heure sûre|hôte|connectés|version des scripts
  *   C|code|commentaire du ticket      S|code|mac|ip|secondes|octets reçus|octets envoyés
  * Réponse : wz1|heure|vite|lot|  puis  numéro|ordre|valeurs|  puis  end
  */
@@ -23,13 +23,16 @@ export async function exchange(db: Db, router: Row, body: string): Promise<strin
   const lines = body.split(/\r?\n/).filter(Boolean)
   const head = (lines.shift() ?? '').split('|')
   if (head[0] !== 'wz1') throw new Error('en-tête inconnu')
-  const [, batch, failed, version, board, uptimeS, clock, host, total] = head
+  const [, batch, failed, version, board, uptimeS, clock, host, total, agent] = head
 
   if (batch) {
     await run(db, `with done as (
         update router_ops set acked_at = now(), failed = id = any($3::bigint[])
         where router_id = $1 and sent_batch = $2 and acked_at is null returning ticket_id, failed)
-      update tickets set synced_at = now() where id in (select ticket_id from done where not failed)`,
+      update tickets set synced_at = now() where id in (select ticket_id from done where not failed)
+        -- Un ticket valable partout est prêt quand tous les routeurs en ligne l'ont.
+        and not exists (select 1 from router_ops o join routers r on r.id = o.router_id
+          where o.ticket_id = tickets.id and o.acked_at is null and o.router_id <> $1 and r.state = 'online')`,
     router.id, batch, (failed ?? '').split(',').map(int).filter(Boolean))
   }
 
@@ -39,10 +42,12 @@ export async function exchange(db: Db, router: Row, body: string): Promise<strin
     if (f[0] === 'C') {
       const [tag, kind, end, start, mac = ''] = (f[2] ?? '').split(',')
       if (tag !== 'wz' || !int(end) || !int(start)) continue
-      await activate(db, router.id, f[1]!, int(start), int(end), MAC.test(mac) ? mac.toUpperCase() : '')
+      await activate(db, router, f[1]!, int(start), int(end), MAC.test(mac) ? mac.toUpperCase() : '')
       if (kind === 'X') {
         await run(db, `update tickets set status = 'expired', expires_at = least(expires_at, now())
-          where router_id = $1 and code = $2 and status = 'active'`, router.id, f[1])
+          where org_id = $4 and code = $2 and (router_id = $1 or everywhere) and status = 'active'
+            -- Une fin plus ancienne que la nôtre : le ticket a été prolongé entre-temps.
+            and to_timestamp($3::bigint) >= expires_at - interval '1 minute'`, router.id, f[1], int(end), router.org_id)
       }
     } else if (f[0] === 'S' && active.length < 200) {
       active.push({ code: (f[1] ?? '').slice(0, 64), mac: MAC.test(f[2] ?? '') ? f[2]!.toUpperCase() : '', ip: (f[3] ?? '').slice(0, 45), s: int(f[4]), up: int(f[5]), down: int(f[6]) })
@@ -65,14 +70,14 @@ export async function exchange(db: Db, router: Row, body: string): Promise<strin
     await run(db, `insert into router_events (router_id, kind, gap_s) values ($1, 'restart', $2)`, router.id, gap)
   }
   await run(db, `update routers set state = 'online', state_since = case when state = 'online' then state_since else now() end,
-      last_seen = now(), version = $2, board = $3, uptime_s = $4, clock_ok = $5, login_host = $6, active_count = $7, active_list = $8
+      last_seen = now(), version = $2, board = $3, uptime_s = $4, clock_ok = $5, login_host = $6, active_count = $7, active_list = $8, agent = $9
     where id = $1`,
-  router.id, (version ?? '').slice(0, 40), (board ?? '').slice(0, 60), uptime, clock === '1', loginHost(host), int(total), JSON.stringify(active))
+  router.id, (version ?? '').slice(0, 40), (board ?? '').slice(0, 60), uptime, clock === '1', loginHost(host), int(total), JSON.stringify(active), int(agent))
 
   // Inutile d'ajouter un ticket déjà utilisé, terminé ou supprimé.
   await run(db, `update router_ops o set acked_at = now() from tickets t
     where o.router_id = $1 and o.acked_at is null and t.id = o.ticket_id
-      and (t.status in ('expired','deleted') or (t.status = 'active' and o.line like '%|||'))`, router.id)
+      and (t.status in ('expired','deleted') or (t.status = 'active' and o.line like 'T|%' and split_part(o.line, '|', 6) = ''))`, router.id)
   const ops = await many(db, `select id, line from router_ops where router_id = $1 and acked_at is null order by id limit ${OPS_PER_TURN}`, router.id)
   let next = ''
   if (ops.length) {

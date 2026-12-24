@@ -29,7 +29,7 @@ for (const [i, name] of ['Carrefour', 'Marché', 'Gare routière'].entries()) {
   const secret = token(32)
   const r = (await one(pool, `insert into routers (org_id, name, place, timezone, slug, token_hash) values ($1, $2, 'Abidjan', 'Africa/Abidjan', $3, $4) returning *`, org.id, name, token(9), sha256(secret)))!
   await tx((db) => resync(db, r))
-  for (const [j, p] of plans.entries()) await tx((db) => createBatch(db, p, r, j === 3 ? null : vendors[(i + j) % 3]!.id, [120, 220, 60, 20][j]!, 7))
+  for (const [j, p] of plans.entries()) await tx((db) => createBatch(db, p, r, j === 3 ? null : vendors[(i + j) % 3]!.id, [120, 220, 60, 20][j]!))
   const sim = new RouterSim(config.publicUrl)
   sim.token = secret
   await sim.sync()

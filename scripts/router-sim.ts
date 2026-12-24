@@ -2,7 +2,7 @@
  * Routeur simulé : rejoue ce que font wz-agent, wz-tick et wz-login,
  * avec une horloge réglable. Sert aux tests et à la démonstration.
  */
-interface User { profile: string; seconds: number; bytes: number; comment: string; disabled: boolean }
+interface User { profile: string; seconds: number; bytes: number; comment: string; disabled: boolean; password: string; mac: string }
 
 export class RouterSim {
   readonly url: string
@@ -10,12 +10,15 @@ export class RouterSim {
   users = new Map<string, User>()
   profiles = new Map<string, string>()
   blocked = new Set<string>()
+  /** Profils réservés au premier téléphone. */
+  locked = new Set<string>()
   active = new Map<string, { mac: string; since: number }>()
   pages = 0
   reboots = 0
   batch = ''
   failed = ''
   uptime = 5000
+  agent = 2
   /** Décalage de l'horloge, en secondes. */
   shift = 0
   /** Perd la prochaine réponse, comme une coupure réseau en plein échange. */
@@ -32,7 +35,8 @@ export class RouterSim {
 
   login(code: string, mac: string): boolean {
     const u = this.users.get(code)
-    if (!u || u.disabled || this.blocked.has(mac)) return false
+    if (!u || u.disabled || this.blocked.has(mac) || (u.mac && u.mac !== mac)) return false
+    if (this.locked.has(u.profile)) u.mac = mac
     if (u.comment.startsWith('wz,N,')) u.comment = `wz,A,${this.now() + Number(u.comment.slice(5))},${this.now()},${mac}`
     this.active.set(code, { mac, since: this.now() })
     return true
@@ -52,7 +56,7 @@ export class RouterSim {
     for (let turn = 0; turn < 60; turn++) {
       const reported = [...this.users].filter(([, u]) => /^wz,[AX],/.test(u.comment)).slice(0, 100).map(([c, u]) => [c, u.comment] as const)
       const body = [
-        ['wz1', this.batch, this.failed, '7.25.3 (stable)', 'RB5009UG+S+IN', this.uptime, 1, 'wifizone.lan', this.active.size].join('|'),
+        ['wz1', this.batch, this.failed, '7.25.3 (stable)', 'RB5009UG+S+IN', this.uptime, 1, 'wifizone.lan', this.active.size, this.agent].join('|'),
         ...reported.map(([c, comment]) => `C|${c}|${comment}`),
         ...[...this.active].map(([c, a]) => `S|${c}|${a.mac}|10.20.0.9|${this.now() - a.since}|1048576|20971520`), '',
       ].join('\n')
@@ -75,11 +79,17 @@ export class RouterSim {
 
   private apply([, op, x = '', ...v]: string[]): void {
     const u = this.users.get(x)
-    if (op === 'P') this.profiles.set(x, `${v[0]} ${v[1]}`)
-    if (op === 'T' && !u) {
-      if (!this.profiles.has(v[0]!)) throw new Error(`profil ${v[0]} absent`)
-      this.users.set(x, { profile: v[0]!, seconds: Number(v[1]), bytes: Number(v[2]), comment: v[3] ? `wz,R,${v[3]},${v[4]},` : `wz,N,${v[1]}`, disabled: false })
+    if (op === 'P') { this.profiles.set(x, `${v[0]} ${v[1]}`); if (v[2] === '1') this.locked.add(x) }
+    if ((op === 'T' && !u) || op === 'E') {
+      const [profile = '', seconds, bytes, end, start, password, mac = '', off] = v
+      if (!this.profiles.has(profile)) throw new Error(`profil ${profile} absent`)
+      let comment = end ? `wz,R,${end},${start},${mac}` : `wz,N,${seconds}`
+      if (!end && u && /^wz,[AR],/.test(u.comment)) comment = u.comment
+      this.users.set(x, { profile, seconds: Number(seconds), bytes: Number(bytes), comment, disabled: off === '1', password: u?.password || password || x, mac: mac || u?.mac || '' })
     }
+    if (op === 'S' && u && !u.comment.startsWith('wz,X')) u.disabled = v[0] === '1'
+    if (op === 'F' && u) u.mac = ''
+    if (op === 'F' || (op === 'S' && v[0] === '1')) this.active.delete(x)
     if ((op === 'D' || op === 'C') && u?.comment.startsWith('wz,N,')) this.users.delete(x)
     if (op === 'C' && u && /^wz,[AR],/.test(u.comment)) { u.disabled = true; u.comment = `wz,X${u.comment.slice(4)}` }
     if (op === 'C' || op === 'K') this.active.delete(x)

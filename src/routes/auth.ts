@@ -41,6 +41,7 @@ export default async function (app: FastifyInstance) {
         ${field('Code à 6 chiffres', html`<input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7">`, 'Seulement si vous avez activé la double vérification.')}
         <button class="btn">Se connecter</button>
       </form>
+      <p>Vous vendez des tickets ? <a href="/vendeur/connexion">Espace vendeur</a></p>
       ${config.signup ? html`<p>Pas encore de compte ? <a href="/inscription">Créer un compte</a></p>` : ''}
       <p><a href="/mot-de-passe-oublie">Mot de passe oublié ?</a></p>`))
   })

@@ -195,6 +195,9 @@ export default async function (app: FastifyInstance) {
     const r = await get(req)
     await tx(async (db) => {
       await run(db, `update routers set deleted_at = now(), token_hash = null, enroll_hash = null, active_count = 0, active_list = '[]' where id = $1`, r.id)
+      // Un ticket valable partout suit un autre routeur du compte, s'il en reste un.
+      await run(db, `update tickets set router_id = o.id from (select id from routers where org_id = $2 and deleted_at is null order by id limit 1) o
+        where router_id = $1 and everywhere and status = 'new'`, r.id, req.org.id)
       await run(db, `update tickets set status = 'deleted' where router_id = $1 and status = 'new' and payment_id is null`, r.id)
       await run(db, 'delete from router_ops where router_id = $1', r.id)
       await log(db, req.org.id, req.user.email, `Routeur « ${r.name} » retiré.`)

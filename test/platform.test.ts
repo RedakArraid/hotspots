@@ -203,6 +203,98 @@ test('paiement dont la notification se perd, prestataire en panne, page abandonn
   assert.equal((await one(pool, 'select status from payments where id = $1', left))!.status, 'abandoned')
 })
 
+test('code valable partout : une seule fin, sur tous les routeurs', async () => {
+  const r = await awa.go('/app/routeurs/nouveau', { name: 'Marché', place: '', timezone: 'Africa/Abidjan' })
+  const second = new RouterSim(url)
+  await second.install(commandIn(r.text))
+  await second.sync()
+  await awa.go('/app/tickets/nouveau', { plan: String(planId), router: 'tous', vendor: '', qty: '3', length: '8', digits: '1', prefix: 'VIP', name: 'Partout' })
+  const [a, b] = await many(pool, `select id, code from tickets where everywhere order by id`)
+  assert.match(a!.code, /^vip[2-9]{8}$/)
+  await router.sync()
+  assert.equal((await one(pool, 'select synced_at from tickets where id = $1', a!.id))!.synced_at, null, 'attend le second routeur')
+  await second.sync()
+  assert.ok((await one(pool, 'select synced_at from tickets where id = $1', a!.id))!.synced_at)
+  assert.ok(second.login(a!.code, MAC))
+  await second.sync()
+  await router.sync()
+  const t = (await one(pool, 'select *, extract(epoch from expires_at)::bigint e from tickets where id = $1', a!.id))!
+  assert.equal(t.router_id, (await one(pool, `select id from routers where name = 'Marché'`))!.id, 'la vente va au routeur utilisé')
+  assert.equal(Number(router.users.get(a!.code)!.comment.slice(5, 15)), t.e)
+  // Commencé sur les deux pendant une coupure : la première fin annoncée s'impose.
+  second.shift = 7200
+  second.login(b!.code, MAC); second.shift = 0; router.login(b!.code, MAC)
+  await router.sync(); await second.sync(); await second.sync()
+  assert.equal(second.users.get(b!.code)!.comment.slice(5, 15), router.users.get(b!.code)!.comment.slice(5, 15))
+  await awa.go(`/app/tickets/${a!.id}/couper`, {})
+  for (const x of [router, second, router, second]) await x.sync()
+  assert.ok(!router.users.has(a!.code) && !second.users.has(a!.code))
+  await awa.go(`/app/routeurs/${t.router_id}/retirer`, {})
+  assert.equal((await one(pool, `select count(*) n from tickets where everywhere and status = 'new' and router_id = $1`, routerId))!.n, 1)
+})
+
+test('ticket réservé à un téléphone, suspendu, retrouvé par adresse MAC', async () => {
+  const other = '6C:3B:6B:00:00:02'
+  await awa.go('/app/forfaits/nouveau', { name: 'Un seul', price: '300', duration: '1', unit: '3600', down: '5', up: '2', devices: '3', lock: '1' })
+  const plan = (await one(pool, `select id, devices from plans where name = 'Un seul'`))!
+  assert.equal(plan.devices, 1)
+  const made = await awa.go('/app/tickets/nouveau', { plan: String(plan.id), router: String(routerId), vendor: '', qty: '1', length: '7' })
+  await router.sync()
+  const t = (await one(pool, 'select id, code from tickets where plan_id = $1', plan.id))!
+  await awa.go(`${made.url}/suspendre`, { on: '1' })
+  await router.sync()
+  assert.equal(router.login(t.code, MAC), false)
+  await awa.go(`/app/tickets/${t.id}/suspendre`, { on: '0' })
+  await router.sync()
+  assert.ok(router.login(t.code, MAC))
+  assert.equal(router.login(t.code, other), false)
+  await router.sync()
+  assert.match((await awa.go('/app/tickets?q=6c-3b-6b')).text, new RegExp(t.code))
+  await awa.go(`/app/tickets/${t.id}/liberer`, {})
+  await router.sync()
+  assert.ok(router.login(t.code, other))
+  assert.match((await awa.go(`/app/tickets/${t.id}`)).text, /wa\.me/)
+})
+
+test('vendeur : accès, vente depuis son téléphone, limites et suspension', async () => {
+  const link = (html: string) => /\/vendeur\/acces\/[\w-]+/.exec(html)![0]
+  const path = link((await awa.go(`/app/vendeurs/${vendorId}/acces`, {})).text)
+  const koffi = new Browser()
+  assert.equal((await koffi.go(path, { password: 'court' })).status, 400)
+  assert.equal((await koffi.go(path, { password: 'secret-koffi' })).url, '/vendeur')
+  assert.equal((await new Browser().go(path)).status, 404, 'le lien ne sert qu’une fois')
+  assert.equal((await koffi.go('/app/tickets')).url, '/connexion', 'aucun accès au compte du gérant')
+  const other = new Browser()
+  assert.equal((await other.go('/vendeur/connexion', { country: 'CI', phone: '0701020304', password: 'faux-motdepasse' })).status, 401)
+  assert.equal((await other.go('/vendeur/connexion', { country: 'CI', phone: '0701020304', password: 'secret-koffi' })).url, '/vendeur')
+
+  let r = await koffi.go('/vendeur/vendre', { plan: String(planId), router: String(routerId), price: '500' })
+  const id = Number(/tickets\/(\d+)/.exec(r.url)![1])
+  assert.match(r.text, /Envoyer par WhatsApp/)
+  const before = await debt()
+  assert.ok(router.login((await one(pool, 'select code from tickets where id = $1', id))!.code, MAC))
+  await router.sync()
+  assert.equal(await debt(), before + 450)
+  assert.match((await koffi.go('/vendeur/ventes')).text, /Aujourd’hui/)
+
+  const create = () => koffi.go('/vendeur/creer', { plan: String(planId), router: String(routerId) })
+  assert.equal((await create()).status, 403)
+  await awa.go(`/app/vendeurs/${vendorId}/droits`, { can: '1', daily: '1', credit: '' })
+  r = await create()
+  assert.match(r.text, /Activation sur le Wi-Fi/)
+  await router.sync()
+  assert.match((await koffi.go(r.url)).text, /Ticket à remettre/)
+  assert.match((await create()).text, /limite de 1 ticket/)
+  await awa.go(`/app/vendeurs/${vendorId}/droits`, { can: '1', daily: '', credit: '1000' })
+  assert.match((await create()).text, /plafond de 1.000 F/)
+
+  const foreign = (await one(pool, 'select id from tickets where vendor_id is null'))!.id
+  assert.equal((await koffi.go(`/vendeur/tickets/${foreign}`)).status, 404)
+  await awa.go(`/app/vendeurs/${vendorId}/suspendre`, { on: '1' })
+  assert.equal((await koffi.go('/vendeur')).url, '/vendeur/connexion')
+  await awa.go(`/app/vendeurs/${vendorId}/suspendre`, { on: '0' })
+})
+
 test('cloisonnement entre comptes', async () => {
   const other = await signup('benin@exemple.bj', 'BJ', 'Zone Bénin')
   const batch = (await one(pool, 'select id from batches'))!.id

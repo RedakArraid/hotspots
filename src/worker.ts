@@ -28,6 +28,8 @@ export function startWorker(): () => void {
   every(60, 'Tickets terminés', () => run(pool, `update tickets set status = 'expired' where status = 'active' and expires_at < now() - interval '2 minutes'`))
   every(3600, 'Nettoyage', async () => {
     await run(pool, 'delete from sessions where expires_at < now()')
+    await run(pool, 'delete from vendor_sessions where expires_at < now()')
+    await run(pool, 'delete from vendor_invites where expires_at < now()')
     await run(pool, 'delete from password_resets where expires_at < now()')
     await run(pool, `delete from router_ops where acked_at < now() - interval '7 days'`)
     await run(pool, `delete from outbox where created_at < now() - interval '30 days'`)

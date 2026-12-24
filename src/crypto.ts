@@ -39,8 +39,10 @@ export function open(sealed: string): string {
 
 // Sans 0/o, 1/l/i : les codes sont recopiés à la main depuis un papier.
 const CODE_CHARS = '23456789abcdefghjkmnpqrstuvwxyz'
-export const ticketCode = (length: number) =>
-  Array.from({ length }, () => CODE_CHARS[randomInt(CODE_CHARS.length)]).join('')
+export const ticketCode = (length: number, digits = false) => {
+  const chars = digits ? CODE_CHARS.slice(0, 8) : CODE_CHARS
+  return Array.from({ length }, () => chars[randomInt(chars.length)]).join('')
+}
 
 const B32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'
 export function newTotpSecret(): string {

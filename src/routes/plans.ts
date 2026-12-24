@@ -23,6 +23,7 @@ const form = (org: Row, p?: Row) => {
       <label>Envoi<input name="up" inputmode="decimal" value="${p ? p.up_kbps / 1000 : '2'}" required></label></fieldset>
     ${field('Appareils en même temps', html`<input name="devices" type="number" min="1" max="20" value="${p?.devices ?? 1}" required>`)}
     ${field('Volume maximum (Mo)', html`<input name="quota" inputmode="numeric" value="${p?.quota_mb ?? ''}">`, 'Laissez vide pour un volume illimité.')}
+    <label class="check"><input type="checkbox" name="lock" value="1" ${p?.lock_device ? raw('checked') : ''}><span>Réserver chaque ticket au premier téléphone qui l’utilise</span></label>
     <label class="check"><input type="checkbox" name="online" value="1" ${!p || p.online ? raw('checked') : ''}><span>Proposer aussi en vente en ligne</span></label>
     <button class="btn">Enregistrer</button></form>`
 }
@@ -40,7 +41,7 @@ function read(req: FastifyRequest) {
   }
   return [
     text(b, 'name', 'Nom', 40), amount(b, 'price', 'Prix', req.org.decimals), seconds, kbps('up', 'Envoi'), kbps('down', 'Réception'),
-    integer(b, 'devices', 'Appareils en même temps', 1, 20), String(b.quota ?? '').trim() ? integer(b, 'quota', 'Volume maximum', 1, 10_000_000) : null, b.online === '1',
+    b.lock === '1' ? 1 : integer(b, 'devices', 'Appareils en même temps', 1, 20), String(b.quota ?? '').trim() ? integer(b, 'quota', 'Volume maximum', 1, 10_000_000) : null, b.online === '1', b.lock === '1',
   ] as const
 }
 
@@ -62,8 +63,8 @@ export default async function (app: FastifyInstance) {
   app.post('/app/forfaits/nouveau', async (req, reply) => {
     const v = read(req)
     await tx(async (db) => {
-      const p = (await one(db, `insert into plans (org_id, name, price, duration_s, up_kbps, down_kbps, devices, quota_mb, online)
-        values ($1, $2, $3, $4, $5, $6, $7, $8, $9) returning *`, req.org.id, ...v))!
+      const p = (await one(db, `insert into plans (org_id, name, price, duration_s, up_kbps, down_kbps, devices, quota_mb, online, lock_device)
+        values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) returning *`, req.org.id, ...v))!
       await pushAll(db, req.org.id, planLine(p))
       await log(db, req.org.id, req.user.email, `Forfait « ${p.name} » créé à ${money(p.price, req.org as any)}.`)
     })
@@ -81,7 +82,7 @@ export default async function (app: FastifyInstance) {
     const old = await get(req)
     const v = read(req)
     await tx(async (db) => {
-      const p = (await one(db, `update plans set name = $2, price = $3, duration_s = $4, up_kbps = $5, down_kbps = $6, devices = $7, quota_mb = $8, online = $9
+      const p = (await one(db, `update plans set name = $2, price = $3, duration_s = $4, up_kbps = $5, down_kbps = $6, devices = $7, quota_mb = $8, online = $9, lock_device = $10
         where id = $1 returning *`, old.id, ...v))!
       if (planLine(p) !== planLine(old)) await pushAll(db, req.org.id, planLine(p))
       await log(db, req.org.id, req.user.email, `Forfait « ${old.name} » modifié${p.price !== old.price ? ` : ${money(old.price, req.org as any)} devient ${money(p.price, req.org as any)}` : ''}.`)

@@ -2,6 +2,12 @@
 # wz-tick s'en charge dans la minute qui suit sa confirmation.
 :local u $user
 :local m $"mac-address"
+# Ticket reserve au premier telephone qui l'utilise
+:if ($lock = 1) do={
+  :foreach i in=[/ip/hotspot/user/find where name=$u comment~"^wz,"] do={
+    :if ([/ip/hotspot/user/get $i mac-address] = "00:00:00:00:00:00") do={ /ip/hotspot/user/set $i mac-address=$m }
+  }
+}
 :if ([/system/ntp/client/get status] = "synchronized") do={
   :foreach i in=[/ip/hotspot/user/find where name=$u comment~"^wz,N,"] do={
     :local c [/ip/hotspot/user/get $i comment]

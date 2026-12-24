@@ -6,9 +6,11 @@ import { phoneFor } from '../countries.ts'
 import { many, one, pool, run, tx, type Row } from '../db.ts'
 import { UserError } from '../errors.ts'
 import { day, money, plural, when } from '../format.ts'
-import { html } from '../html.ts'
-import { amount, body, found, id, text } from '../input.ts'
-import { empty, field, flash, page, shell } from '../layout.ts'
+import { sha256, token } from '../crypto.ts'
+import { html, raw } from '../html.ts'
+import { amount, body, found, id, integer, text } from '../input.ts'
+import { badge, empty, field, flash, page, shell } from '../layout.ts'
+import { whatsapp } from '../share.ts'
 import { VENDOR_TOTALS } from '../tickets.ts'
 
 const form = (v?: Row) => html`<form method="post" class="form card">
@@ -40,7 +42,7 @@ export default async function (app: FastifyInstance) {
     const add = html`<a class="btn" href="/app/vendeurs/nouveau">Ajouter un vendeur</a>`
     return page(req, reply, 'Vendeurs', list.length ? html`<section class="card"><p class="sum">À encaisser : <strong>${money(list.reduce((n, v) => n + Math.max(0, v.debt), 0), u)}</strong></p>
       <div class="scroll"><table><thead><tr><th>Vendeur</th><th class="n">Doit</th><th class="n">Tickets en main</th><th class="n">Vendu</th><th class="n">Commission</th><th class="n">Versé</th></tr></thead><tbody>
-      ${list.map((v) => html`<tr><td><a href="/app/vendeurs/${v.id}"><b>${v.name}</b></a>${v.archived_at ? html` <small>retiré</small>` : ''}</td><td class="n"><b>${balance(v, req.org)}</b></td><td class="n">${v.stock_n}</td><td class="n">${money(v.sold, u)}</td><td class="n">${money(v.commission, u)}</td><td class="n">${money(v.paid, u)}</td></tr>`)}
+      ${list.map((v) => html`<tr><td><a href="/app/vendeurs/${v.id}"><b>${v.name}</b></a>${v.archived_at ? html` <small>retiré</small>` : v.suspended ? html` <small>suspendu</small>` : ''}</td><td class="n"><b>${balance(v, req.org)}</b></td><td class="n">${v.stock_n}</td><td class="n">${money(v.sold, u)}</td><td class="n">${money(v.commission, u)}</td><td class="n">${money(v.paid, u)}</td></tr>`)}
       </tbody></table></div></section><p class="muted">Une vente compte à la première connexion du ticket. Le vendeur ne peut donc ni l’oublier ni la cacher.</p>`
       : empty('Aucun vendeur', 'Confiez des tickets à un vendeur : sa dette se calcule toute seule, à chaque ticket utilisé.', add), list.length ? add : undefined)
   })
@@ -72,9 +74,18 @@ export default async function (app: FastifyInstance) {
         ${field('Note', html`<input name="note" maxlength="120" placeholder="Espèces">`)}
         <button class="btn">Enregistrer le versement</button></form>
         <section class="card"><h2>Actions</h2><div class="btns">
-        ${v.phone && v.debt > 0 ? html`<a class="btn quiet" target="_blank" rel="noopener" href="https://wa.me/${v.phone}?text=${encodeURIComponent(reminder)}">Rappeler sur WhatsApp</a>` : ''}
+        ${v.phone && v.debt > 0 ? html`<a class="btn quiet" target="_blank" rel="noopener" href="${whatsapp(reminder, v.phone)}">Rappeler sur WhatsApp</a>` : ''}
         <a class="btn quiet" href="/app/tickets/nouveau?vendeur=${v.id}">Confier un nouveau lot</a><a class="btn quiet" href="/app/vendeurs/${v.id}/modifier">Modifier</a>
         ${v.archived_at ? '' : html`<form method="post" action="/app/vendeurs/${v.id}/retirer" data-confirm="Retirer ${v.name} ? Son historique est conservé."><button class="btn danger">Retirer</button></form>`}</div></section></div>
+      ${v.archived_at ? '' : html`<section class="card"><h2>Accès depuis son téléphone ${v.suspended ? badge('bad', 'Suspendu') : v.pass_hash ? badge('ok', 'Actif') : badge('off', 'Pas encore donné')}</h2>
+        <p>Le vendeur vend ses tickets depuis son téléphone, les envoie par WhatsApp et suit ce qu’il vous doit. Il ne voit rien d’autre de votre activité.</p>
+        ${v.phone ? html`<div class="btns"><form method="post" action="/app/vendeurs/${v.id}/acces"><button class="btn">${v.pass_hash ? 'Nouveau lien d’accès' : 'Donner un accès'}</button></form>
+          <form method="post" action="/app/vendeurs/${v.id}/suspendre"><input type="hidden" name="on" value="${v.suspended ? 0 : 1}"><button class="btn quiet">${v.suspended ? 'Rétablir ce vendeur' : 'Suspendre ce vendeur'}</button></form></div>` : html`<p class="note wait">Ajoutez d’abord son <a href="/app/vendeurs/${v.id}/modifier">numéro de téléphone</a> : il lui sert d’identifiant.</p>`}
+        <details><summary>Le laisser créer des tickets</summary><form method="post" action="/app/vendeurs/${v.id}/droits" class="form">
+          <label class="check"><input type="checkbox" name="can" value="1" ${v.can_create ? raw('checked') : ''}><span>Il peut créer un ticket au moment de la vente</span></label>
+          ${field('Tickets par jour', html`<input name="daily" type="number" min="1" max="1000" value="${v.daily_limit ?? ''}">`, 'Vide : sans limite.')}
+          ${field(`Plafond (${org.currency})`, html`<input name="credit" inputmode="decimal" value="${v.credit_limit ? v.credit_limit / 10 ** org.decimals : ''}">`, 'Sa dette plus la valeur des tickets qu’il a en main. Au-delà, il doit d’abord vous verser. Vide : sans plafond.')}
+          <button class="btn">Enregistrer</button></form></details></section>`}
       <section class="card"><h2>Versements</h2>${pays.length ? html`<ul class="rows">${pays.map((p) => html`<li class="${p.cancelled_at ? 'void' : ''}"><div><b>${money(p.amount, u)}</b><small>${when(p.created_at, org.timezone)}${p.note ? ` · ${p.note}` : ''}${p.cancelled_at ? ' · annulé' : ''}</small></div>
         ${p.cancelled_at ? '' : html`<div class="btns"><a class="btn quiet" href="/app/vendeurs/${v.id}/recus/${p.id}">Reçu</a><form method="post" action="/app/vendeurs/${v.id}/versements/${p.id}/annuler" data-confirm="Annuler ce versement de ${money(p.amount, u)} ? La dette du vendeur augmente d’autant."><button class="linkish bad">Annuler</button></form></div>`}</li>`)}</ul>` : html`<p class="muted">Aucun versement.</p>`}</section>
       <section class="card"><h2>Dernières ventes</h2>${sales.length ? html`<ul class="rows">${sales.map((s) => html`<li><div><b class="code">${s.code}</b><small>${s.plan} · ${s.router} · ${when(s.sold_at, s.timezone)}</small></div><span>${money(s.amount, u)}</span></li>`)}</ul>` : html`<p class="muted">Aucun ticket utilisé pour le moment.</p>`}</section>`)
@@ -89,10 +100,43 @@ export default async function (app: FastifyInstance) {
     flash(reply, 'Vendeur modifié.')
     return reply.redirect(`/app/vendeurs/${v.id}`)
   })
+  app.post('/app/vendeurs/:id/acces', async (req, reply) => {
+    const v = await get(req)
+    if (!v.phone) throw new UserError('Ajoutez d’abord le numéro de téléphone du vendeur.')
+    const t = token()
+    await run(pool, `insert into vendor_invites (token_hash, vendor_id, expires_at) values ($1, $2, now() + interval '7 days')`, sha256(t), v.id)
+    await log(pool, req.org.id, req.user.email, `Lien d’accès créé pour le vendeur « ${v.name} ».`)
+    const link = `${config.publicUrl}/vendeur/acces/${t}`
+    return page(req, reply, `Accès de ${v.name}`, html`<section class="card"><p>Envoyez ce lien à ${v.name}. Il sert une fois et expire dans 7 jours. Le vendeur y choisit son mot de passe.</p>
+      <pre class="cmd"><code>${link}</code></pre><div class="btns"><a class="btn" target="_blank" rel="noopener" href="${whatsapp(`Bonjour ${v.name}, voici votre accès pour vendre les tickets Wi-Fi de ${req.org.name} : ${link}`, v.phone)}">Envoyer par WhatsApp</a>
+      <button class="btn quiet" type="button" data-copy=".cmd code">Copier le lien</button></div></section>
+      <p class="muted">Ensuite, il se connecte sur ${config.publicUrl}/vendeur avec son numéro +${v.phone}.</p><p><a href="/app/vendeurs/${v.id}">Revenir à la fiche</a></p>`)
+  })
+  app.post('/app/vendeurs/:id/suspendre', async (req, reply) => {
+    const v = await get(req)
+    const on = body(req).on === '1'
+    await run(pool, 'update vendors set suspended = $2 where id = $1', v.id, on)
+    if (on) await run(pool, 'delete from vendor_sessions where vendor_id = $1', v.id)
+    await log(pool, req.org.id, req.user.email, `Vendeur « ${v.name} » ${on ? 'suspendu' : 'rétabli'}.`)
+    flash(reply, on ? `${v.name} ne peut plus vendre depuis son téléphone. Ses tickets déjà imprimés marchent encore : suspendez aussi ses lots si besoin.` : `${v.name} peut de nouveau vendre.`)
+    return reply.redirect(`/app/vendeurs/${v.id}`)
+  })
+  app.post('/app/vendeurs/:id/droits', async (req, reply) => {
+    const v = await get(req)
+    const b = body(req)
+    const can = b.can === '1'
+    const daily = String(b.daily ?? '').trim() ? integer(b, 'daily', 'Tickets par jour', 1, 1000) : null
+    const credit = String(b.credit ?? '').trim() ? amount(b, 'credit', 'Plafond', req.org.decimals) || null : null
+    await run(pool, 'update vendors set can_create = $2, daily_limit = $3, credit_limit = $4 where id = $1', v.id, can, daily, credit)
+    await log(pool, req.org.id, req.user.email, `Création de tickets par « ${v.name} » : ${can ? `permise${daily ? `, ${daily} par jour` : ''}${credit ? `, plafond ${money(credit, req.org as any)}` : ''}` : 'interdite'}.`)
+    flash(reply, 'Droits enregistrés.')
+    return reply.redirect(`/app/vendeurs/${v.id}`)
+  })
   app.post('/app/vendeurs/:id/retirer', async (req, reply) => {
     const v = await get(req)
     if (v.stock_n) throw new UserError(`${v.name} a encore ${plural(v.stock_n, 'ticket')} en main. Reprenez-les ou supprimez-les d’abord.`)
-    await run(pool, 'update vendors set archived_at = now() where id = $1', v.id)
+    await run(pool, 'update vendors set archived_at = now(), pass_hash = null where id = $1', v.id)
+    await run(pool, 'delete from vendor_sessions where vendor_id = $1', v.id)
     await log(pool, req.org.id, req.user.email, `Vendeur « ${v.name} » retiré.`)
     flash(reply, `${v.name} est retiré.`)
     return reply.redirect('/app/vendeurs')
