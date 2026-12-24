@@ -1,0 +1,32 @@
+# Serveur partagé où Traefik tient déjà les ports 80 et 443. S'ajoute à docker-compose.yml :
+# ./deploy/install.sh https://mondomaine.com traefik
+services:
+  app:
+    networks: [default, traefik-public]
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: traefik-public
+      traefik.http.services.wifizone.loadbalancer.server.port: "3000"
+      traefik.http.routers.wifizone.rule: Host(`${DOMAIN:?Lancez deploy/install.sh avec traefik}`)
+      traefik.http.routers.wifizone.entrypoints: websecure
+      traefik.http.routers.wifizone.service: wifizone
+      traefik.http.routers.wifizone.tls.certresolver: letsencrypt
+      traefik.http.routers.wifizone.middlewares: wifizone-hsts,wifizone-compress
+      traefik.http.middlewares.wifizone-hsts.headers.stsSeconds: "31536000"
+      traefik.http.middlewares.wifizone-compress.compress: "true"
+      # www renvoie vers l'adresse principale. Routeur à part : son certificat ne bloque pas l'autre.
+      traefik.http.routers.wifizone-www.rule: Host(`www.${DOMAIN}`)
+      traefik.http.routers.wifizone-www.entrypoints: websecure
+      traefik.http.routers.wifizone-www.service: wifizone
+      traefik.http.routers.wifizone-www.tls.certresolver: letsencrypt
+      traefik.http.routers.wifizone-www.middlewares: wifizone-www
+      traefik.http.middlewares.wifizone-www.redirectregex.regex: ^https://www\.([^/]+)(.*)
+      traefik.http.middlewares.wifizone-www.redirectregex.replacement: https://$${1}$${2}
+      traefik.http.middlewares.wifizone-www.redirectregex.permanent: "true"
+  # Traefik fait déjà ce travail : Caddy ne démarre pas.
+  caddy:
+    profiles: [sans-traefik]
+
+networks:
+  traefik-public:
+    external: true
