@@ -33,6 +33,11 @@ export const config = {
   supportContact: process.env.SUPPORT_CONTACT || '',
   /** Adresses des proxys de confiance devant l'application, par exemple « uniquelocal ». */
   trustProxy: process.env.TRUST_PROXY || '',
+  fedapayApi: {
+    sandbox: process.env.FEDAPAY_SANDBOX_API || 'https://sandbox-api.fedapay.com',
+    live: process.env.FEDAPAY_LIVE_API || 'https://api.fedapay.com',
+  },
+  paystackApi: process.env.PAYSTACK_API || 'https://api.paystack.co',
   pawapayApi: {
     sandbox: process.env.PAWAPAY_SANDBOX_API || 'https://api.sandbox.pawapay.io',
     live: process.env.PAWAPAY_LIVE_API || 'https://api.pawapay.io',

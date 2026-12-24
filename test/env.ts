@@ -28,6 +28,21 @@ const pawaServer = createServer(async (req, res) => {
   return send(200, d ? { status: 'FOUND', data: d } : { status: 'NOT_FOUND' })
 })
 
+/** FedaPay et Paystack simulés, selon leur documentation. */
+export const others = new Map<string, any>()
+const othersServer = createServer(async (req, res) => {
+  const body = JSON.parse(await read(req) || '{}')
+  const send = (status: number, json: object) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(json)) }
+  const path = req.url!, last = path.split('/').at(-1)!
+  if (!['Bearer cle-valable', 'Bearer sk_test_ok'].includes(req.headers.authorization!)) return send(401, {})
+  if (path === '/v1/transactions') { others.set(body.merchant_reference, { ...body, id: 7, status: 'pending', created_at: new Date() }); return send(201, { 'v1/transaction': { id: 7 } }) }
+  if (path === '/v1/transactions/7/token') return send(200, { token: 'x', url: 'https://checkout.exemple/7' })
+  if (path === '/transaction/initialize') { others.set(body.reference, { ...body, amount: Number(body.amount), status: 'abandoned' }); return send(200, { status: true, data: { authorization_url: 'https://checkout.exemple/p' } }) }
+  if (path.startsWith('/transaction?')) return send(200, { data: [] })
+  const t = others.get(last)
+  return t ? send(200, path.startsWith('/v1') ? { 'v1/transaction': t } : { status: true, data: t }) : send(404, {})
+})
+
 export const telegram = { sent: [] as { chat_id: string; text: string }[], updates: [] as any[] }
 const telegramServer = createServer(async (req, res) => {
   const body = JSON.parse(await read(req) || '{}')
@@ -73,6 +88,7 @@ Object.assign(process.env, {
   APP_KEY: '11'.repeat(32), PUBLIC_URL: `http://127.0.0.1:${port}`, PORT: String(port),
   DATABASE_URL: admin.replace(/\/[^/]*$/, `/${name}`),
   PAWAPAY_SANDBOX_API: await listen(pawaServer), PAWAPAY_LIVE_API: `http://127.0.0.1:${(pawaServer.address() as AddressInfo).port}`, TELEGRAM_API: await listen(telegramServer), TELEGRAM_BOT_TOKEN: 'essai',
+  FEDAPAY_SANDBOX_API: await listen(othersServer), PAYSTACK_API: `http://127.0.0.1:${(othersServer.address() as AddressInfo).port}`, FEDAPAY_LIVE_API: `http://127.0.0.1:${(othersServer.address() as AddressInfo).port}`,
   SMTP_URL: `smtp://127.0.0.1:${(smtpServer.address() as AddressInfo).port}`, MAIL_FROM: 'Wifizone <essai@exemple.ci>',
 })
 
@@ -85,7 +101,7 @@ export const url = await app.listen({ port, host: '127.0.0.1' })
 export async function finish(): Promise<void> {
   await app.close()
   await pool.end()
-  pawaServer.close(); telegramServer.close(); smtpServer.close()
+  othersServer.close(); othersServer.closeAllConnections(); pawaServer.close(); telegramServer.close(); smtpServer.close()
   pawaServer.closeAllConnections(); telegramServer.closeAllConnections()
   await root.query(`drop database ${name} with (force)`)
   await root.end()

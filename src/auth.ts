@@ -30,9 +30,10 @@ export async function closeSession(req: FastifyRequest, reply: FastifyReply): Pr
   reply.clearCookie(COOKIE, { path: '/' })
 }
 
-/** Compte d'un gérant, avec `unpaid` et `left_d`, les jours d'abonnement restants. */
+/** Compte d'un gérant, avec `unpaid` et `left_d`, les jours d'abonnement restants, et `pay`, ses comptes marchands ouverts. */
 export const loadOrg = (id: number) =>
-  one(pool, 'select *, paid_until < current_date as unpaid, paid_until - current_date as left_d from orgs where id = $1', id)
+  one(pool, `select *, paid_until < current_date as unpaid, paid_until - current_date as left_d,
+    (select coalesce(json_agg(a order by a.id), '[]') from pay_accounts a where a.org_id = orgs.id and a.enabled) as pay from orgs where id = $1`, id)
 
 async function load(req: FastifyRequest): Promise<Row | undefined> {
   const t = req.cookies[COOKIE]

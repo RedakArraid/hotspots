@@ -6,11 +6,13 @@ import { many, one, pool, run, tx, type Row } from './db.ts'
 import { UserError } from './errors.ts'
 import { money } from './format.ts'
 import { demo } from './pay/demo.ts'
+import { fedapay } from './pay/fedapay.ts'
 import { pawapay } from './pay/pawapay.ts'
+import { paystack } from './pay/paystack.ts'
 import type { Account, PayState, Provider } from './pay/provider.ts'
 import { createPaidTicket } from './tickets.ts'
 
-export const providers: Record<string, Provider> = { pawapay, ...(config.testPayments && { demo }) }
+export const providers: Record<string, Provider> = { pawapay, fedapay, paystack, ...(config.testPayments && { demo }) }
 
 export function providersFor(country: string): string[] {
   return [...(countries[country]?.providers ?? []), 'demo'].filter((p) => providers[p])
@@ -18,9 +20,9 @@ export function providersFor(country: string): string[] {
 
 export const account = (r: Row): Account => ({ token: r.pay_token_enc ? open(r.pay_token_enc) : '', live: r.pay_live })
 
-/** Un compte suspendu ou dont l'abonnement est terminé ne vend plus en ligne. */
-export const canSellOnline = (org: Row, router: Row) =>
-  org.online_enabled && providers[org.pay_provider] && !org.suspended && !org.unpaid && router.state === 'online'
+/** Comptes marchands où ce client peut payer. Un compte suspendu ou dont l'abonnement est terminé ne vend plus en ligne. */
+export const payChoices = (org: Row, router: Row): Row[] =>
+  org.suspended || org.unpaid || router.state !== 'online' ? [] : org.pay.filter((a: Row) => providers[a.provider])
 
 export type Verdict = { status: 'paid' | 'pending'; detail?: null } | { status: 'failed' | 'abandoned' | 'review'; detail: string | null }
 
@@ -36,13 +38,13 @@ export function judge(s: PayState, cur: Row): Verdict {
   return { status: 'paid' }
 }
 
-export async function startPayment(org: Row, router: Row, plan: Row, mac: string | null): Promise<string> {
-  if (!canSellOnline(org, router)) throw new UserError('L’achat en ligne est momentanément indisponible ici.')
+export async function startPayment(org: Row, router: Row, plan: Row, mac: string | null, pay: Row | undefined): Promise<string> {
+  if (!pay) throw new UserError('L’achat en ligne est momentanément indisponible ici.')
   const p = (await one(pool, `insert into payments (org_id, router_id, plan_id, provider, live, amount, currency, mac)
     values ($1, $2, $3, $4, $5, $6, $7, $8) returning *`,
-  org.id, router.id, plan.id, org.pay_provider, org.pay_live, plan.price, org.currency, mac))!
+  org.id, router.id, plan.id, pay.provider, pay.pay_live, plan.price, org.currency, mac))!
   try {
-    return await providers[org.pay_provider]!.start(account(org), {
+    return await providers[pay.provider]!.start(account(pay), {
       id: p.id, amount: plan.price, currency: org.currency, decimals: org.decimals,
       countryIso3: countries[org.country]!.iso3, label: `Wi-Fi ${plan.name}`, returnUrl: `${config.publicUrl}/achat/${p.id}`,
     })
@@ -64,8 +66,9 @@ export async function refreshPayment(id: string, minAgeS = 0): Promise<Row | und
   if (!p) return one(pool, 'select * from payments where id = $1', id)
   const org = (await one(pool, 'select * from orgs where id = $1', p.org_id))!
   const provider = providers[p.provider]
-  if (!provider) return p
-  const s = await provider.check({ ...account(org), live: p.live }, id, org.decimals)
+  const merchant = await one(pool, 'select * from pay_accounts where org_id = $1 and provider = $2', p.org_id, p.provider)
+  if (!provider || !merchant) return p
+  const s = await provider.check({ ...account(merchant), live: p.live }, id, org.decimals)
 
   return tx(async (db) => {
     const cur = (await one(db, 'select * from payments where id = $1 for update', id))!

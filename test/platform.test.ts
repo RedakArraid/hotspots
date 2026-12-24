@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { after, test } from 'node:test'
-import { app, Browser, finish, mails, many, one, pawa, pool, run, signup, telegram, tx, url } from './env.ts'
+import { app, Browser, finish, mails, many, others, one, pawa, pool, run, signup, telegram, tx, url } from './env.ts'
 import { RouterSim } from '../scripts/router-sim.ts'
 
 const { detectOffline } = await import('../src/agent.ts')
@@ -147,7 +147,8 @@ test('achat en ligne : le code n’est donné qu’après confirmation du presta
   assert.match(r.text, /refuse cette clé/)
   await awa.go('/app/en-ligne', { provider: 'pawapay', live: '0', token: 'cle-valable', enabled: '1' })
   const org = (await one(pool, 'select * from orgs'))!
-  assert.ok(org.online_enabled && !org.pay_token_enc.includes('cle-valable'))
+  const acc = (await one(pool, 'select * from pay_accounts'))!
+  assert.ok(acc.enabled && !acc.pay_token_enc.includes('cle-valable'))
   const slug = (await one(pool, 'select slug from routers where id = $1', routerId))!.slug
   const client = new Browser()
   r = await client.go(`/p/${slug}?mac=${MAC}`)
@@ -183,6 +184,31 @@ test('achat en ligne : le code n’est donné qu’après confirmation du presta
 
   assert.match((await client.go(`/p/${slug}/retrouver`, { mac: MAC, last4: '1234' })).text, new RegExp(c))
   assert.equal((await client.go(`/p/${slug}/retrouver`, { mac: MAC, last4: '9999' })).status, 404)
+})
+
+test('plusieurs prestataires : le client choisit, chaque paiement est vérifié chez le bon', async () => {
+  assert.match((await awa.go('/app/en-ligne', { provider: 'paystack', live: '0', token: 'sk_live_x', enabled: '1' })).text, /refuse cette clé/)
+  await awa.go('/app/en-ligne', { provider: 'paystack', live: '0', token: 'sk_test_ok', enabled: '1', label: 'Wave' })
+  await awa.go('/app/en-ligne', { provider: 'fedapay', live: '0', token: 'cle-valable', enabled: '1', label: 'Celtiis' })
+  assert.match((await awa.go('/app/en-ligne', { provider: 'fedapay', live: '1', token: 'cle-valable', enabled: '1' })).text, /autre mode/)
+  const slug = (await one(pool, 'select slug from routers where id = $1', routerId))!.slug
+  const key = (await one(pool, 'select webhook_key k from orgs order by id'))!.k
+  const post = (body: object) => fetch(`${url}/notifications/${key}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+  const c = new Browser()
+  assert.match((await c.go(`/p/${slug}/acheter`, { plan: String(planId), mac: MAC })).text, /Comment voulez-vous payer.*Wave.*Celtiis/s)
+  for (const pay of ['paystack', 'fedapay']) {
+    assert.match((await c.go(`/p/${slug}/acheter`, { plan: String(planId), mac: MAC, pay })).url, /^https:\/\/checkout\.exemple/)
+    const p = (await one(pool, 'select * from payments where provider = $1', pay))!
+    const t = others.get(p.id)
+    assert.equal(t.amount, pay === 'paystack' ? 50000 : 500)
+    const notice = pay === 'paystack' ? { event: 'charge.success', data: { reference: p.id } } : { name: 'transaction.approved', entity: { merchant_reference: p.id } }
+    await post(notice)
+    assert.equal((await one(pool, 'select status from payments where id = $1', p.id))!.status, 'pending', 'une notification seule ne donne rien')
+    t.status = pay === 'paystack' ? 'success' : 'approved'
+    await post(notice)
+    assert.equal((await one(pool, 'select status from payments where id = $1', p.id))!.status, 'paid')
+    await awa.go('/app/en-ligne', { provider: pay, live: '0', enabled: '' })
+  }
 })
 
 test('paiement dont la notification se perd, prestataire en panne, page abandonnée', async () => {

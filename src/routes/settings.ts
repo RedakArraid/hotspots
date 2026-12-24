@@ -141,37 +141,49 @@ export default async function (app: FastifyInstance) {
     const o = req.org
     const names = providersFor(o.country)
     const pageNo = Math.max(1, Number(query(req).page) || 1)
-    const list = await many(pool, `select p.*, pl.name plan, r.name router, r.timezone, t.code from payments p join plans pl on pl.id = p.plan_id join routers r on r.id = p.router_id left join tickets t on t.payment_id = p.id
-      where p.org_id = $1 order by p.created_at desc limit 51 offset $2`, o.id, (pageNo - 1) * 50)
+    const [accounts, list] = await Promise.all([
+      many(pool, 'select * from pay_accounts where org_id = $1', o.id),
+      many(pool, `select p.*, pl.name plan, r.name router, r.timezone, t.code from payments p join plans pl on pl.id = p.plan_id join routers r on r.id = p.router_id left join tickets t on t.payment_id = p.id
+        where p.org_id = $1 order by p.created_at desc limit 51 offset $2`, o.id, (pageNo - 1) * 50),
+    ])
+    const card = (name: string) => {
+      const a = accounts.find((x) => x.provider === name)
+      return html`<details class="card" ${a || names.length === 1 ? raw('open') : ''}><summary>${providers[name]!.name} ${a?.enabled ? badge('ok', a.pay_live ? 'Ouvert' : 'Ouvert en mode essai') : badge('off', 'Fermé')}</summary>
+        <form method="post" class="form"><input type="hidden" name="provider" value="${name}">
+        ${field('Mode', html`<select name="live">${options([['0', 'Essai, aucun argent réel'], ['1', 'Réel']], a?.pay_live ? '1' : '0')}</select>`)}
+        ${field(name === 'pawapay' ? 'Clé API' : 'Clé secrète', html`<input name="token" type="password" autocomplete="off" placeholder="${a?.pay_token_enc ? 'Déjà enregistrée. Laissez vide pour la garder.' : ''}">`, 'Créée dans le tableau de bord du prestataire, dans le même mode. Elle est enregistrée chiffrée.')}
+        ${field('Nom affiché au client', html`<input name="label" maxlength="60" value="${a?.label ?? ''}" placeholder="Orange Money, MTN, Moov">`, 'Utile si vous ouvrez plusieurs prestataires : citez les opérateurs acceptés par celui-ci.')}
+        <label class="check"><input type="checkbox" name="enabled" value="1" ${a?.enabled ? raw('checked') : ''}><span>Ouvrir la vente en ligne avec ${providers[name]!.name}</span></label>
+        <button class="btn">Vérifier et enregistrer</button></form></details>`
+    }
     return page(req, reply, 'Vente en ligne', html`
       <p>Vos clients paient par Mobile Money depuis la page de connexion et reçoivent leur code aussitôt. <b>L’argent arrive directement sur votre compte marchand</b> : ${config.appName} ne le touche jamais et ne prend aucune commission. Seuls les frais de votre prestataire s’appliquent.</p>
-      ${names.length ? html`<form method="post" class="form card"><h2>Votre compte marchand ${o.online_enabled ? badge('ok', o.pay_live ? 'Ouvert' : 'Ouvert en mode essai') : badge('off', 'Fermé')}</h2>
-        ${field('Prestataire', html`<select name="provider">${options(names.map((n) => [n, providers[n]!.name]), o.pay_provider)}</select>`)}
-        ${field('Mode', html`<select name="live">${options([['0', 'Essai, aucun argent réel'], ['1', 'Réel']], o.pay_live ? '1' : '0')}</select>`)}
-        ${field('Clé API', html`<input name="token" type="password" autocomplete="off" placeholder="${o.pay_token_enc ? 'Déjà enregistrée. Laissez vide pour la garder.' : ''}">`, 'Créée dans le tableau de bord du prestataire, dans le même mode. Elle est enregistrée chiffrée.')}
-        ${field('Adresse de notification', html`<input readonly class="code" value="${config.publicUrl}/notifications/${o.webhook_key}">`, 'À recopier dans le tableau de bord du prestataire, pour les dépôts (deposits).')}
-        <label class="check"><input type="checkbox" name="enabled" value="1" ${o.online_enabled ? raw('checked') : ''}><span>Ouvrir la vente en ligne</span></label>
-        <button class="btn">Vérifier et enregistrer</button></form>`
+      ${names.length ? html`${names.map(card)}<section class="card">${field('Adresse de notification', html`<input readonly class="code" value="${config.publicUrl}/notifications/${o.webhook_key}">`, 'La même pour tous. À recopier dans le tableau de bord de chaque prestataire (« webhook » ou « callback »). Sans elle, un paiement est tout de même vérifié, un peu plus tard.')}</section>`
         : html`<section class="card"><h2>Pas encore disponible : ${countries[o.country]?.name}</h2><p>Aucun prestataire de paiement n’est branché pour ce pays. Les tickets imprimés et les vendeurs fonctionnent normalement.</p></section>`}
-      ${list.length ? html`<section class="card"><h2>Paiements</h2><div class="scroll"><table><thead><tr><th>Date</th><th>Forfait</th><th>Routeur</th><th>État</th><th>Ticket</th><th class="n">Montant</th></tr></thead><tbody>
-        ${list.slice(0, 50).map((p) => html`<tr><td>${when(p.created_at, p.timezone)}</td><td>${p.plan}</td><td>${p.router}</td><td>${badge(p.status === 'paid' ? 'ok' : p.status === 'review' ? 'bad' : p.status === 'pending' ? 'wait' : 'off', PAY[p.status]!)}${p.live ? '' : html` <small>essai</small>`}${p.detail ? html`<br><small>${p.detail}</small>` : ''}</td><td class="code">${p.code}</td><td class="n">${money(p.amount, o as any)}</td></tr>`)}</tbody></table></div></section>${pager(new URLSearchParams(), pageNo, list.length > 50)}` : ''}`)
+      ${list.length ? html`<section class="card"><h2>Paiements</h2><div class="scroll"><table><thead><tr><th>Date</th><th>Forfait</th><th>Routeur</th><th>Prestataire</th><th>État</th><th>Ticket</th><th class="n">Montant</th></tr></thead><tbody>
+        ${list.slice(0, 50).map((p) => html`<tr><td>${when(p.created_at, p.timezone)}</td><td>${p.plan}</td><td>${p.router}</td><td>${providers[p.provider]?.name ?? p.provider}</td><td>${badge(p.status === 'paid' ? 'ok' : p.status === 'review' ? 'bad' : p.status === 'pending' ? 'wait' : 'off', PAY[p.status]!)}${p.live ? '' : html` <small>essai</small>`}${p.detail ? html`<br><small>${p.detail}</small>` : ''}</td><td class="code">${p.code}</td><td class="n">${money(p.amount, o as any)}</td></tr>`)}</tbody></table></div></section>${pager(new URLSearchParams(), pageNo, list.length > 50)}` : ''}`)
   })
   app.post('/app/en-ligne', async (req, reply) => {
     const b = body(req)
     const name = String(b.provider)
     if (!providersFor(req.org.country).includes(name)) throw new UserError('Choisissez un prestataire dans la liste.')
     const live = b.live === '1'
-    const typed = text(b, 'token', 'Clé API', 2000, false)
-    const same = name === req.org.pay_provider && live === req.org.pay_live
-    const secret = typed || (same && req.org.pay_token_enc ? open(req.org.pay_token_enc) : '')
-    if (!secret && name !== 'demo') throw new UserError('Collez la clé API de votre prestataire. Une clé d’essai ne marche pas en mode réel, et inversement.')
+    const enabled = b.enabled === '1'
+    const typed = text(b, 'token', 'Clé', 2000, false)
+    const known = await one(pool, 'select * from pay_accounts where org_id = $1 and provider = $2', req.org.id, name)
+    const secret = typed || (known?.pay_live === live && known.pay_token_enc ? open(known.pay_token_enc) : '')
+    if (!secret && name !== 'demo') throw new UserError('Collez la clé de votre prestataire. Une clé d’essai ne marche pas en mode réel, et inversement.')
     if (!await providers[name]!.verify({ token: secret, live }).catch(() => { throw new UserError('Le prestataire ne répond pas. Réessayez dans un instant.', 502) })) {
       throw new UserError('Le prestataire refuse cette clé. Vérifiez qu’elle correspond bien au mode choisi.')
     }
-    const enabled = b.enabled === '1'
-    await run(pool, 'update orgs set pay_provider = $2, pay_live = $3, pay_token_enc = $4, online_enabled = $5 where id = $1', req.org.id, name, live, secret ? seal(secret) : null, enabled)
+    if (enabled && await one(pool, 'select 1 from pay_accounts where org_id = $1 and provider <> $2 and enabled and pay_live <> $3', req.org.id, name, live)) {
+      throw new UserError('Un autre prestataire est ouvert dans l’autre mode. Un client ne doit pas voir un mode essai à côté d’un vrai paiement : fermez-le d’abord.')
+    }
+    await run(pool, `insert into pay_accounts (org_id, provider, pay_live, pay_token_enc, label, enabled) values ($1, $2, $3, $4, $5, $6)
+      on conflict (org_id, provider) do update set pay_live = excluded.pay_live, pay_token_enc = excluded.pay_token_enc, label = excluded.label, enabled = excluded.enabled`,
+    req.org.id, name, live, secret ? seal(secret) : null, text(b, 'label', 'Nom affiché au client', 60, false), enabled)
     await log(pool, req.org.id, req.user.email, `Vente en ligne ${enabled ? 'ouverte' : 'fermée'} : ${providers[name]!.name}, mode ${live ? 'réel' : 'essai'}.`)
-    flash(reply, enabled ? 'La vente en ligne est ouverte.' : 'Réglages enregistrés. La vente en ligne est fermée.')
+    flash(reply, `${providers[name]!.name} : ${enabled ? 'la vente en ligne est ouverte.' : 'réglages enregistrés, vente fermée.'}`)
     return reply.redirect('/app/en-ligne')
   })
 

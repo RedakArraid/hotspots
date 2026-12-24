@@ -12,8 +12,9 @@ if (await one(pool, 'select 1 from orgs limit 1')) {
   process.exit(1)
 }
 const password = token(9)
-const org = (await one(pool, `insert into orgs (name, country, currency, decimals, timezone, webhook_key, phone, portal_message, pay_provider, online_enabled)
-  values ('Zone du Carrefour', 'CI', 'XOF', 0, 'Africa/Abidjan', $1, '2250700000000', 'Tickets aussi en vente à la boutique.', 'demo', $2) returning *`, token(), config.testPayments))!
+const org = (await one(pool, `insert into orgs (name, country, currency, decimals, timezone, webhook_key, phone, portal_message)
+  values ('Zone du Carrefour', 'CI', 'XOF', 0, 'Africa/Abidjan', $1, '2250700000000', 'Tickets aussi en vente à la boutique.') returning *`, token()))!
+await run(pool, `insert into pay_accounts (org_id, provider, pay_live, enabled) values ($1, 'demo', false, $2)`, org.id, config.testPayments)
 await run(pool, `insert into users (org_id, email, name, pass_hash) values ($1, 'demo@exemple.ci', 'Démo', $2)`, org.id, await hashPassword(password))
 
 const plans: Row[] = []

@@ -14,6 +14,8 @@ export const rosQuote = (s: string) =>
 /** Hôtes que le client doit joindre pour payer avant d'avoir internet. */
 const PAYMENT_HOSTS: Record<string, string[]> = {
   pawapay: ['*.pawapay.io', '*.wave.com'],
+  fedapay: ['*.fedapay.com'],
+  paystack: ['*.paystack.com', '*.paystack.co', '*.wave.com'],
 }
 
 export interface Setup { ports: string[]; ssid: string }

@@ -23,34 +23,34 @@ const c = (
 // Ouvrir un pays = ajouter une ligne ici. Sans prestataire de paiement,
 // les tickets imprimés et les vendeurs fonctionnent quand même.
 export const countries: Record<string, Country> = {
-  CI: c('Côte d’Ivoire', 'CIV', 'XOF', 0, 'Africa/Abidjan', '225', [10], ['pawapay'], {
+  CI: c('Côte d’Ivoire', 'CIV', 'XOF', 0, 'Africa/Abidjan', '225', [10], ['pawapay', 'fedapay', 'paystack'], {
     regulator: 'ARTCI',
     rules: [
       'Revendre au public un abonnement internet privé est interdit sans licence ou autorisation générale (communiqué de l’ARTCI du 19 mars 2026).',
       'La loi 2024-352 prévoit peut-être une simple déclaration pour la revente achetée en gros. Demandez une réponse écrite à l’ARTCI avant d’ouvrir au public.',
     ],
   }),
-  BJ: c('Bénin', 'BEN', 'XOF', 0, 'Africa/Porto-Novo', '229', [10], ['pawapay'], {
+  BJ: c('Bénin', 'BEN', 'XOF', 0, 'Africa/Porto-Novo', '229', [10], ['pawapay', 'fedapay'], {
     regulator: 'ARCEP Bénin',
     rules: [
       'Zone Wi-Fi sur un seul lieu fixe : déclaration gratuite en ligne auprès de l’ARCEP (note du 23 janvier 2026).',
       'Réseau qui traverse le domaine public ou relie plusieurs sites : autorisation préalable, accordée par commune.',
     ],
   }),
-  SN: c('Sénégal', 'SEN', 'XOF', 0, 'Africa/Dakar', '221', [9]),
-  TG: c('Togo', 'TGO', 'XOF', 0, 'Africa/Lome', '228', [8]),
-  BF: c('Burkina Faso', 'BFA', 'XOF', 0, 'Africa/Ouagadougou', '226', [8]),
-  ML: c('Mali', 'MLI', 'XOF', 0, 'Africa/Bamako', '223', [8]),
-  NE: c('Niger', 'NER', 'XOF', 0, 'Africa/Niamey', '227', [8]),
-  GN: c('Guinée', 'GIN', 'GNF', 0, 'Africa/Conakry', '224', [9]),
+  SN: c('Sénégal', 'SEN', 'XOF', 0, 'Africa/Dakar', '221', [9], ['fedapay']),
+  TG: c('Togo', 'TGO', 'XOF', 0, 'Africa/Lome', '228', [8], ['fedapay']),
+  BF: c('Burkina Faso', 'BFA', 'XOF', 0, 'Africa/Ouagadougou', '226', [8], ['fedapay']),
+  ML: c('Mali', 'MLI', 'XOF', 0, 'Africa/Bamako', '223', [8], ['fedapay']),
+  NE: c('Niger', 'NER', 'XOF', 0, 'Africa/Niamey', '227', [8], ['fedapay']),
+  GN: c('Guinée', 'GIN', 'GNF', 0, 'Africa/Conakry', '224', [9], ['fedapay']),
   CM: c('Cameroun', 'CMR', 'XAF', 0, 'Africa/Douala', '237', [9]),
   GA: c('Gabon', 'GAB', 'XAF', 0, 'Africa/Libreville', '241', [8, 9]),
   CG: c('Congo', 'COG', 'XAF', 0, 'Africa/Brazzaville', '242', [9]),
   CD: c('RD Congo', 'COD', 'CDF', 2, 'Africa/Kinshasa', '243', [9]),
   TD: c('Tchad', 'TCD', 'XAF', 0, 'Africa/Ndjamena', '235', [8]),
-  GH: c('Ghana', 'GHA', 'GHS', 2, 'Africa/Accra', '233', [9]),
-  NG: c('Nigeria', 'NGA', 'NGN', 2, 'Africa/Lagos', '234', [10]),
-  KE: c('Kenya', 'KEN', 'KES', 2, 'Africa/Nairobi', '254', [9]),
+  GH: c('Ghana', 'GHA', 'GHS', 2, 'Africa/Accra', '233', [9], ['paystack']),
+  NG: c('Nigeria', 'NGA', 'NGN', 2, 'Africa/Lagos', '234', [10], ['paystack']),
+  KE: c('Kenya', 'KEN', 'KES', 2, 'Africa/Nairobi', '254', [9], ['paystack']),
   RW: c('Rwanda', 'RWA', 'RWF', 0, 'Africa/Kigali', '250', [9]),
   MG: c('Madagascar', 'MDG', 'MGA', 0, 'Indian/Antananarivo', '261', [9]),
   MA: c('Maroc', 'MAR', 'MAD', 2, 'Africa/Casablanca', '212', [9]),
