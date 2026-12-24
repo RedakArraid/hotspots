@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { serverAddress } from '../src/lib/address.ts'
+import { endpoint, serverAddress, siteOf } from '../src/lib/address.ts'
 import { duration, isoDay, money, ticketMessage } from '../src/lib/format.ts'
 import { add, asSold, groups, history, settle, type Pending, type Stock } from '../src/lib/pending.ts'
 import * as site from '../../src/format.ts'
@@ -35,6 +35,20 @@ test('adresse du serveur : https partout, sauf sur le réseau local', () => {
   assert.equal(serverAddress('192.168.1.20:3000'), 'http://192.168.1.20:3000')
   assert.equal(serverAddress('http://mac-de-k.local:3000/'), 'http://mac-de-k.local:3000')
   for (const bad of ['http://wifi.mondomaine.com', '', 'bonjour', 'ftp://a.b', 'http://10.evil.com', 'http://localhost@evil.com']) assert.throws(() => serverAddress(bad), bad)
+})
+
+test('API sur son sous-domaine : demandes sous /v1, liens vers le site', () => {
+  const api = serverAddress('api.mondomaine.com/v1')
+  assert.equal(api, 'https://api.mondomaine.com')
+  assert.equal(endpoint(api, '/api/v1'), `${api}/v1`)
+  assert.equal(endpoint(api, '/api/v1/tickets?q=a'), `${api}/v1/tickets?q=a`)
+  assert.equal(endpoint(api, '/app/tickets/7/suspendre'), `${api}/v1/app/tickets/7/suspendre`)
+  assert.equal(endpoint(api, '/vendeur/vendre'), `${api}/v1/vendeur/vendre`)
+  assert.equal(siteOf(api), 'https://mondomaine.com')
+  for (const site of ['https://wifi.mondomaine.com', 'http://192.168.1.20:3000']) {
+    assert.equal(endpoint(site, '/api/v1/moi'), `${site}/api/v1/moi`)
+    assert.equal(siteOf(site), site)
+  }
 })
 
 test('mêmes textes que le site', () => {

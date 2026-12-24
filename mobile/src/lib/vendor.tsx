@@ -1,3 +1,4 @@
+import { siteOf } from './address'
 import { createContext, use, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { AppState } from 'react-native'
 import { ApiError, newKey } from './api'
@@ -27,8 +28,8 @@ interface Value {
 const Context = createContext<Value>(null as never)
 export const useVendor = () => use(Context)
 const PATH = '/api/v1/vendeur'
-/** Hors du cache : ces ventes survivent à une déconnexion, jusqu'au retour du même vendeur. */
-const box = (server: string, vendor: number) => `ventes:${server}:${vendor}`
+/** Hors du cache : ces ventes survivent à une déconnexion, jusqu'au retour du même vendeur, par le site ou par l'API. */
+const box = (server: string, vendor: number) => `ventes:${siteOf(server)}:${vendor}`
 
 export function VendorProvider({ children }: { children: ReactNode }) {
   const { api, session } = useSession()

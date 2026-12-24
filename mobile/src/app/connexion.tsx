@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { View } from 'react-native'
-import { serverAddress } from '../lib/address'
+import { serverAddress, siteOf } from '../lib/address'
 import { call } from '../lib/api'
 import { useSession, type Role } from '../lib/session'
 import { load, save } from '../lib/storage'
@@ -70,10 +70,10 @@ export default function SignIn() {
       </Card>
       <T muted small>{role === 'vendeur' ? 'Pas encore d’accès, ou mot de passe oublié ? Demandez un lien au gérant qui vous confie les tickets.' : 'Mot de passe oublié ou pas encore de compte ? Cela se fait sur le site.'}</T>
       <View style={{ gap: 10 }}>
-        {role === 'gerant' ? <Button quiet label="Ouvrir le site" onPress={() => openLink(`${server}/connexion`)} /> : null}
+        {role === 'gerant' ? <Button quiet label="Ouvrir le site" onPress={() => openLink(`${siteOf(server)}/connexion`)} /> : null}
         <Button quiet label="Changer d’adresse" onPress={() => { setService(undefined); setError('') }} />
       </View>
-      <T muted small>{server.replace(/^https?:\/\//, '')}</T>
+      <T muted small>{siteOf(server).replace(/^https?:\/\//, '')}</T>
     </>}
   </Screen>
 }

@@ -1,3 +1,4 @@
+import { siteOf } from '../../../lib/address'
 import { useLocalSearchParams, useRouter } from 'expo-router'
 import { useData } from '../../../lib/data'
 import { plural, when } from '../../../lib/format'
@@ -16,7 +17,7 @@ export default function Batch() {
     <T title>{b.name || `${plural(b.qty, 'ticket')} ${b.plan}`}</T>
     {b.waiting ? <Note tone="wait">{`${plural(b.waiting, 'ticket est', 'tickets sont')} encore en route vers le routeur. Attendez avant de les vendre.`}</Note> : null}
     <Card><Facts list={[['Forfait', b.plan], ['Routeur', b.router], ['Vendeur', b.vendor ?? 'Aucun'], ['Créé', when(b.created_at, b.timezone)], ['Pas utilisés', b.left_n], ['Utilisés', b.used_n]]} /></Card>
-    <Button quiet label="Imprimer depuis le site" onPress={() => openLink(`${session!.server}/app/tickets/lots/${b.id}`)} />
+    <Button quiet label="Imprimer depuis le site" onPress={() => openLink(`${siteOf(session!.server)}/app/tickets/lots/${b.id}`)} />
     <Card title="Codes"><Rows>{b.tickets.map((t, i) => <Row key={t.id} first={!i} code title={t.code} right={<TicketBadge t={t} />} onPress={() => router.push({ pathname: '/gerant/ticket/[id]', params: { id: String(t.id) } })} />)}</Rows>
       {b.more ? <T muted small>Les 100 derniers codes du lot. Les autres sont sur le site.</T> : null}</Card>
   </> : null}</Screen>

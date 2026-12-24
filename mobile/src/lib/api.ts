@@ -1,4 +1,5 @@
 import { randomUUID } from 'expo-crypto'
+import { endpoint } from './address'
 
 /** `status` 0 : pas de réponse utilisable. La demande a pu arriver ou non. */
 export class ApiError extends Error {
@@ -14,7 +15,7 @@ export async function call<T>(server: string, token: string, path: string, { for
   const stop = new AbortController()
   const timer = setTimeout(() => stop.abort(), timeout)
   try {
-    const res = await fetch(server + path, {
+    const res = await fetch(endpoint(server, path), {
       method: form ? 'POST' : 'GET', signal: stop.signal, credentials: 'omit',
       headers: { accept: 'application/json', ...(token && { authorization: `Bearer ${token}` }), ...(key && { 'idempotency-key': key }), ...(form && { 'content-type': 'application/x-www-form-urlencoded' }) },
       body: form && Object.entries(form).map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join('&'),

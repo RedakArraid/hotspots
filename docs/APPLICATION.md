@@ -87,7 +87,7 @@ Rien n'est publié pour l'instant. Il faudra :
 
 À décider avant la première publication, car on ne peut plus le changer ensuite : l'identifiant `com.redakarraid.wifizone`, dans `mobile/app.json`. Le nom et l'icône, eux, se changent à tout moment.
 
-Pour que personne n'ait à taper l'adresse du serveur, construisez l'application avec `EXPO_PUBLIC_SERVEUR=https://wifi.mondomaine.com`.
+Pour que personne n'ait à taper l'adresse du serveur, l'application publiée utilise celle de `mobile/.env.production` : `https://api.digitalwifizone.com`. Changez-la pour une autre plateforme. Pendant les essais avec Expo Go, l'adresse se tape : celle du site ou celle de l'API, les deux marchent.
 
 Les clés de signature (`.jks`, `.p8`, `.p12`) ne vont jamais dans Git, et sont exclues par `mobile/.gitignore`.
 
@@ -97,6 +97,7 @@ Les clés de signature (`.jks`, `.p8`, `.p12`) ne vont jamais dans Git, et sont 
 
 ## Comment ça marche
 
+- Avec une adresse en `api.`, toutes les demandes partent sous `/v1` et les liens ouvrent le site, à la même adresse sans `api.` (`mobile/src/lib/address.ts`).
 - L'application lit `/api/v1/…` (`src/routes/api.ts`). Ses actions passent par les mêmes adresses que le site, donc par les mêmes règles et le même journal (`src/mobile.ts`).
 - La session est un jeton gardé dans le coffre du téléphone. Elle dure 90 jours pour un gérant, 60 pour un vendeur. Changer le mot de passe du gérant ou suspendre le vendeur la coupe.
 - L'application refuse une adresse en `http`, sauf sur un réseau local.

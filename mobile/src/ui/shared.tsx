@@ -1,3 +1,4 @@
+import { siteOf } from '../lib/address'
 import { useRouter } from 'expo-router'
 import { plural, roughly } from '../lib/format'
 import { useMeData, type RouterRow, type TicketRow } from '../lib/manager'
@@ -20,7 +21,7 @@ export function AccountNote() {
   const { org } = me
   if (org.suspended) return <Note tone="bad">Ce compte est suspendu. Les tickets déjà vendus fonctionnent, mais vous ne pouvez pas en créer.</Note>
   if (!org.unpaid) return null
-  return <><Note tone="bad">Votre abonnement est terminé. Les tickets déjà créés fonctionnent, mais vous ne pouvez pas en créer d’autres.</Note><Button quiet label="Renouveler sur le site" onPress={() => openLink(`${session!.server}/app/abonnement`)} /></>
+  return <><Note tone="bad">Votre abonnement est terminé. Les tickets déjà créés fonctionnent, mais vous ne pouvez pas en créer d’autres.</Note><Button quiet label="Renouveler sur le site" onPress={() => openLink(`${siteOf(session!.server)}/app/abonnement`)} /></>
 }
 
 export const StateBadge = ({ state }: { state: RouterRow['state'] }) => state === 'online' ? <Badge tone="ok" label="En ligne" /> : state === 'offline' ? <Badge tone="bad" label="Hors ligne" /> : <Badge tone="wait" label="À relier" />
