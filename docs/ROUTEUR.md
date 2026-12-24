@@ -6,7 +6,7 @@ Il faut RouterOS 7.19 ou plus récent : les versions plus anciennes ne vérifien
 
 **Votre routeur a déjà un hotspot** (MikhMon ou autre) : passez à l'étape 2. Vos utilisateurs actuels ne sont pas modifiés ; ceux de MikhMon s'importent ensuite depuis la page du routeur. Seules les pages `login.html` et `status.html` sont remplacées.
 
-**Votre routeur n'a pas de hotspot** : à l'étape 2, cochez « Créer aussi le hotspot » sur la page qui affiche la ligne. Essayez d'abord sur un appareil sans clients.
+**Votre routeur n'a pas de hotspot** : à l'étape 2, touchez « Créer aussi le hotspot » sur la page qui affiche la ligne. Essayez d'abord sur un appareil sans clients.
 
 **RB5009 et hAP ax3 neufs** : le dossier `routeros/base` contient leur configuration complète.
 

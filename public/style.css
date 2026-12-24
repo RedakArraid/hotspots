@@ -56,7 +56,7 @@ main#main { min-width: 0; } .app main { margin-left: 232px; padding: 32px clamp(
 
 /* Ventes par jour */
 .chart { margin: 0; } figcaption { font: 600 1.15rem Bricolage, system-ui, sans-serif; margin-bottom: 20px; } figcaption .muted { font: 400 .9rem system-ui, sans-serif; }
-.bars { display: flex; height: 180px; border-bottom: 1px solid var(--edge); margin-bottom: 32px; } .slot { flex: 1; position: relative; display: flex; align-items: flex-end; justify-content: center; }
+.bars { display: flex; height: 180px; border-bottom: 1px solid var(--edge); margin-bottom: 32px; } .slot { flex: 1; position: relative; display: flex; align-items: flex-end; justify-content: center; } @media (max-width: 700px) { .bars .slot:nth-child(even) b { visibility: hidden; } }
 .slot i { width: min(28px, calc(100% - 4px)); background: var(--bar); border-radius: 4px 4px 0 0; } .slot b { position: absolute; top: calc(100% + 6px); font-weight: 400; font-size: .8rem; color: var(--muted); }
 .slot:hover { background: linear-gradient(var(--off-bg), var(--off-bg)); } .slot:is(:hover, :focus)::after { content: attr(data-tip); position: absolute; bottom: calc(100% + 4px); left: 50%; translate: -50%; background: var(--ink); color: var(--bg); padding: 6px 10px; border-radius: 6px; font-size: .85rem; width: max-content; max-width: 220px; z-index: 2; pointer-events: none; }
 .slot:nth-child(-n+4)::after { left: 0 !important; translate: 0 !important; } .slot:nth-last-child(-n+4)::after { left: auto !important; right: 0; translate: 0 !important; }

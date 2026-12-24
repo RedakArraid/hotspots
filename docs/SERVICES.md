@@ -38,8 +38,8 @@ pawaPay ne liste pas Celtiis (Bénin) dans sa grille relevée en décembre 2026.
 
 | Prestataire | Pays ouverts ici | Clé à coller |
 |---|---|---|
-| FedaPay | Côte d'Ivoire, Bénin | Clé secrète, d'essai ou réelle |
-| Paystack | Côte d'Ivoire | Clé secrète : `sk_test_…` pour l'essai, `sk_live_…` en réel |
+| FedaPay | Côte d'Ivoire, Bénin, Sénégal, Togo, Burkina Faso, Mali, Niger, Guinée | Clé secrète, d'essai ou réelle |
+| Paystack | Côte d'Ivoire, Ghana, Nigeria, Kenya | Clé secrète : `sk_test_…` pour l'essai, `sk_live_…` en réel |
 
 La marche à suivre est la même que pour pawaPay, et l'adresse de notification est commune. Si un gérant active plusieurs prestataires, le client choisit au moment de payer.
 
