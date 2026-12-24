@@ -40,7 +40,11 @@ La dernière commande affiche un lien pour choisir le mot de passe de l'équipe.
 
 Ensuite : [relier un routeur](docs/ROUTEUR.md), [brancher les paiements et Telegram](docs/SERVICES.md), [exploiter et sauvegarder](docs/EXPLOITATION.md).
 
-## Essayer sur un ordinateur
+## Essayer sans matériel
+
+**Avec un routeur MikroTik et un téléphone virtuels**, sur un Mac : suivez [docs/SIMULATEUR.md](docs/SIMULATEUR.md).
+
+**Avec des données de démonstration seulement :**
 
 ```sh
 docker compose -f docker-compose.dev.yml up --build -d
@@ -69,6 +73,7 @@ Les tests créent puis suppriment leur propre base. L'utilisateur doit donc pouv
 | `src/countries.ts` | Fiche de chaque pays : devise, téléphone, paiements, règles |
 | `routeros/agent/` | Scripts installés sur les routeurs |
 | `routeros/base/` | Configuration complète d'un RB5009 et d'un hAP ax3 |
+| `simulateur/` | Routeur RouterOS et téléphone virtuels |
 | `migrations/` | Structure de la base, appliquée au démarrage |
 
 ## Ouvrir un pays

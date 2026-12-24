@@ -23,6 +23,7 @@ import vendors from './routes/vendors.ts'
 import { startWorker } from './worker.ts'
 
 const origin = new URL(config.publicUrl).origin
+const origins = new Set([origin, ...config.extraOrigins])
 // Appelés par des routeurs, des prestataires ou des navigateurs captifs, jamais avec une session.
 const NO_SESSION = /^\/(agent|notifications\/|p\/|paiement-fictif\/)/
 
@@ -36,7 +37,7 @@ export async function build(): Promise<FastifyInstance> {
   app.addHook('onRequest', async (req) => {
     if (req.method !== 'POST' || NO_SESSION.test(req.url)) return
     // Un autre site ne doit pas pouvoir agir au nom d'une personne connectée.
-    if (req.headers.origin ? req.headers.origin !== origin : req.headers['sec-fetch-site'] !== 'same-origin') {
+    if (req.headers.origin ? !origins.has(req.headers.origin) : req.headers['sec-fetch-site'] !== 'same-origin') {
       throw new UserError(`Demande refusée : ouvrez la plateforme à l’adresse ${origin}.`, 403)
     }
   })

@@ -11,6 +11,8 @@ export const config = {
   appName: process.env.APP_NAME || 'Wifizone',
   /** Adresse publique, sans barre finale. Les routeurs et les clients l'utilisent. */
   publicUrl: need('PUBLIC_URL').replace(/\/+$/, ''),
+  /** Autres adresses d'où un gérant peut ouvrir la plateforme, séparées par des virgules. */
+  extraOrigins: (process.env.EXTRA_ORIGINS || '').split(',').filter(Boolean),
   databaseUrl: need('DATABASE_URL'),
   appKey,
   port: Number(process.env.PORT || 3000),
