@@ -5,7 +5,9 @@
 # Ticket reserve au premier telephone qui l'utilise
 :if ($lock = 1) do={
   :foreach i in=[/ip/hotspot/user/find where name=$u comment~"^wz,"] do={
-    :if ([/ip/hotspot/user/get $i mac-address] = "00:00:00:00:00:00") do={ /ip/hotspot/user/set $i mac-address=$m }
+    # Vide tant qu'aucun telephone n'est retenu, zero apres une liberation
+    :local kept [:tostr [/ip/hotspot/user/get $i mac-address]]
+    :if (([:len $kept] = 0) || ($kept = "00:00:00:00:00:00")) do={ /ip/hotspot/user/set $i mac-address=$m }
   }
 }
 :if ([/system/ntp/client/get status] = "synchronized") do={

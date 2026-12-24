@@ -16,6 +16,8 @@ if [ ! -f routeur.img ]; then
   rm -f configure
 fi
 
+# Après un arrêt, il reste un espace réseau vide qui bloquerait le téléphone virtuel.
+ip netns delete client 2>/dev/null || rm -f /run/netns/client
 mkdir -p /dev/net; [ -e /dev/net/tun ] || mknod /dev/net/tun c 10 200
 ip tuntap add tap0 mode tap
 # Vu du routeur, 10.0.2.2 est ce conteneur : on y renvoie vers la plateforme.

@@ -10,6 +10,7 @@ export class RouterSim {
   users = new Map<string, User>()
   profiles = new Map<string, string>()
   blocked = new Set<string>()
+  allowed = new Set<string>()
   /** Profils réservés au premier téléphone. */
   locked = new Set<string>()
   active = new Map<string, { mac: string; since: number }>()
@@ -57,6 +58,7 @@ export class RouterSim {
       const reported = [...this.users].filter(([, u]) => /^wz,[AX],/.test(u.comment)).slice(0, 100).map(([c, u]) => [c, u.comment] as const)
       const body = [
         ['wz1', this.batch, this.failed, '7.25.3 (stable)', 'RB5009UG+S+IN', this.uptime, 1, 'wifizone.lan', this.active.size, this.agent].join('|'),
+        ...this.readImport(),
         ...reported.map(([c, comment]) => `C|${c}|${comment}`),
         ...[...this.active].map(([c, a]) => `S|${c}|${a.mac}|10.20.0.9|${this.now() - a.since}|1048576|20971520`), '',
       ].join('\n')
@@ -73,8 +75,24 @@ export class RouterSim {
       }
       this.batch = lines[0]!.split('|')[3]!
       for (const line of lines.slice(1, -2)) this.apply(line.split('|'))
-      if (!this.batch && reported.length < 100) return
+      if (!this.batch && reported.length < 100 && this.importFrom < 0) return
     }
+  }
+
+  /** Tickets d'un autre outil, déjà sur le routeur, et profils au format MikhMon. */
+  foreign = new Map<string, { password: string; profile: string; limit?: number; uptime?: number; comment: string }>()
+  foreignProfiles = new Map<string, { rate: string; shared: number; meta: string }>()
+  private importFrom = -1
+  private readImport(): string[] {
+    const from = this.importFrom
+    if (from < 0) return []
+    this.importFrom = -1
+    const all = [...this.foreign].filter(([c]) => !this.users.get(c)?.comment.startsWith('wz,'))
+    return [
+      ...(from ? [] : [...this.foreignProfiles].map(([n, p]) => `Q|${n}|${p.rate}|${p.shared}|${p.meta}`)),
+      ...all.slice(from, from + 100).map(([n, u]) => `U|${n}|${u.password}|${u.profile}|${u.limit ?? 0}||0|${u.uptime ?? 0}|${u.comment}`),
+      `N|${from}|${all.length}`,
+    ]
   }
 
   private apply([, op, x = '', ...v]: string[]): void {
@@ -85,8 +103,9 @@ export class RouterSim {
       if (!this.profiles.has(profile)) throw new Error(`profil ${profile} absent`)
       let comment = end ? `wz,R,${end},${start},${mac}` : `wz,N,${seconds}`
       if (!end && u && /^wz,[AR],/.test(u.comment)) comment = u.comment
-      this.users.set(x, { profile, seconds: Number(seconds), bytes: Number(bytes), comment, disabled: off === '1', password: u?.password || password || x, mac: mac || u?.mac || '' })
+      this.users.set(x, { profile, seconds: Number(seconds), bytes: Number(bytes), comment, disabled: off === '1', password: u?.password || this.foreign.get(x)?.password || password || x, mac: mac || u?.mac || '' })
     }
+    if (op === 'M') this.importFrom = Number(x)
     if (op === 'S' && u && !u.comment.startsWith('wz,X')) u.disabled = v[0] === '1'
     if (op === 'F' && u) u.mac = ''
     if (op === 'F' || (op === 'S' && v[0] === '1')) this.active.delete(x)
@@ -94,7 +113,9 @@ export class RouterSim {
     if (op === 'C' && u && /^wz,[AR],/.test(u.comment)) { u.disabled = true; u.comment = `wz,X${u.comment.slice(4)}` }
     if (op === 'C' || op === 'K') this.active.delete(x)
     if (op === 'B') { this.blocked.add(x); for (const [c, a] of this.active) if (a.mac === x) this.active.delete(c) }
-    if (op === 'U') this.blocked.delete(x)
+    if (op === 'U' || op === 'G') this.blocked.delete(x)
+    if (op === 'G') this.allowed.add(x)
+    if (op === 'U' || op === 'B') this.allowed.delete(x)
     if (op === 'L') this.pages++
     if (op === 'R') { this.reboots++; this.uptime = 10 }
   }

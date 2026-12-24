@@ -99,7 +99,7 @@ test('déconnecter, bloquer, couper, redémarrer', async () => {
   await awa.go('/app/routeurs/appareils', { mac: '6c-3b-6b-00-00-01', note: '' })
   await router.sync()
   assert.equal(router.login(c, MAC), false)
-  const blocked = (await one(pool, 'select id from blocked_devices'))!.id
+  const blocked = (await one(pool, 'select id from devices'))!.id
   await awa.go(`/app/routeurs/appareils/${blocked}/debloquer`, {})
   await router.sync()
   assert.ok(router.login(c, MAC))
@@ -293,6 +293,43 @@ test('vendeur : accès, vente depuis son téléphone, limites et suspension', as
   await awa.go(`/app/vendeurs/${vendorId}/suspendre`, { on: '1' })
   assert.equal((await koffi.go('/vendeur')).url, '/vendeur/connexion')
   await awa.go(`/app/vendeurs/${vendorId}/suspendre`, { on: '0' })
+})
+
+test('import MikhMon : profils, codes, mots de passe et tickets en cours', async () => {
+  const { expiryIn, rosSeconds, mikhmonMeta } = await import('../src/mikhmon.ts')
+  assert.deepEqual([rosSeconds('1d'), rosSeconds('4w2d'), rosSeconds('1d02:30:00')], [86400, 2592000, 95400])
+  assert.deepEqual(mikhmonMeta(',rem,1000,7d,1500,,Enable,'), { price: 1500, seconds: 604800, lock: true })
+  assert.equal(expiryIn('mar/20/2027 16:05:11'), '2027-03-20 16:05:11')
+  router.foreignProfiles.set('1JOUR', { rate: '1M/3M', shared: 1, meta: ',rem,200,1d,0,,Disable,' })
+  const end = new Date(Date.now() + 3600000).toISOString().slice(0, 19).replace('T', ' ')
+  for (let i = 0; i < 230; i++) router.foreign.set(`Vc${1000 + i}`, { password: i ? `Vc${1000 + i}` : 'secret', profile: '1JOUR', comment: 'vc-123-12.24.26-lot' })
+  router.foreign.set('encours', { password: 'encours', profile: '1JOUR', uptime: 600, comment: end })
+  router.foreign.set('fini', { password: 'fini', profile: '1JOUR', uptime: 600, comment: '' })
+  await awa.go(`/app/routeurs/${routerId}/importer/lire`, {})
+  await router.sync(); await router.sync()
+  const r = await awa.go(`/app/routeurs/${routerId}/importer`)
+  assert.match(r.text, /230 tickets pas encore utilisés, 1 en cours, 1 laissé/)
+  const salesBefore = (await one(pool, 'select count(*) n from sales'))!.n
+  const done = await awa.go(`/app/routeurs/${routerId}/importer`, { count: '1', profile0: '1JOUR', take0: '1', name0: '1 jour', price0: '200', duration0: '1', unit0: '86400' })
+  assert.match(done.text, /231 tickets importés, dont 1 en cours/)
+  await router.sync()
+  assert.deepEqual([router.users.get('Vc1000')!.password, router.users.get('Vc1000')!.comment], ['secret', 'wz,N,86400'])
+  assert.match(router.users.get('encours')!.comment, /^wz,R,/)
+  assert.ok(router.login('Vc1001', MAC))
+  await router.sync()
+  assert.equal((await one(pool, 'select count(*) n from sales'))!.n, salesBefore + 1, 'seul le nouveau est une vente')
+})
+
+test('installation guidée du hotspot et appareil toujours autorisé', async () => {
+  const made = await awa.go('/app/routeurs/nouveau', { name: 'Neuf', place: '', timezone: 'Africa/Abidjan' })
+  const id = /routeurs\/(\d+)/.exec(made.url)![1]
+  const r = await awa.go(`/app/routeurs/${id}/hotspot`, { ports: ['ether3', 'ether99'], ssid: 'WIFI ZONE' })
+  const script = await (await fetch(/url="([^"]+)"/.exec(commandIn(r.text))![1]!)).text()
+  assert.ok(script.includes(':local ports {"ether3"}') && script.includes(':local ssid "WIFI ZONE"') && script.includes('wz-agent'))
+  assert.equal((await awa.go(`/app/routeurs/${id}/hotspot`, { ssid: 'x"; /system/reset' })).status, 400)
+  await awa.go('/app/routeurs/appareils', { mac: '02:00:00:00:00:09', note: 'Caisse', allowed: '1' })
+  await router.sync()
+  assert.ok(router.allowed.has('02:00:00:00:00:09'))
 })
 
 test('cloisonnement entre comptes', async () => {

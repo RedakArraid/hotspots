@@ -46,7 +46,7 @@ export const pushTickets = (db: Db, where: 'batch_id' | 'router_id' | 'id', valu
 export const replaceTicket = (db: Db, id: number, reset = false) => send(db, 'E', 't.id = $1', id, reset)
 
 /** Même ordre pour chaque ticket, sur tous les routeurs où il existe. */
-export async function pushFor(db: Db, ids: number[], op: 'D' | 'C' | 'F' | 'S', value = ''): Promise<void> {
+export async function pushFor(db: Db, ids: number[], op: 'D' | 'C' | 'F' | 'S' | 'K', value = ''): Promise<void> {
   await run(db, `insert into router_ops (router_id, line) select r.id, $2 || '|' || t.code || '|' || $3 from ${TARGETS}
     where t.id = any($1::bigint[]) order by t.id, r.id`, ids, op, value && `${value}|`)
 }
@@ -59,8 +59,8 @@ export async function resync(db: Db, router: Row): Promise<void> {
     order by id`, router.org_id, router.id)
   for (const p of plans) await push(db, router.id, planLine(p))
   await push(db, router.id, 'L|')
-  for (const b of await many(db, 'select mac from blocked_devices where org_id = $1 order by id', router.org_id)) {
-    await push(db, router.id, `B|${b.mac}|`)
+  for (const b of await many(db, 'select mac, allowed from devices where org_id = $1 order by id', router.org_id)) {
+    await push(db, router.id, `${b.allowed ? 'G' : 'B'}|${b.mac}|`)
   }
   await run(db, `update tickets set synced_at = null where router_id = $1 and not everywhere and status in ('new','active')`, router.id)
   await pushTickets(db, 'router_id', router.id)

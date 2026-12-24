@@ -20,6 +20,11 @@
       }
     } do={}
   }
+  # Venu puis reparti avant que l'heure soit confirmee
+  :foreach i in=[/ip/hotspot/user/find where comment~"^wz,N," uptime>0s] do={
+    :local c [/ip/hotspot/user/get $i comment]
+    /ip/hotspot/user/set $i comment=("wz,A," . ($now + [:tonum [:pick $c 5 [:len $c]]]) . "," . $now . "," . [:tostr [/ip/hotspot/user/get $i mac-address]])
+  }
   :foreach i in=[/ip/hotspot/user/find where comment~"^wz,[AR],"] do={
     :local c [/ip/hotspot/user/get $i comment]
     :if ([:tonum [:pick $c 5 15]] <= $now) do={

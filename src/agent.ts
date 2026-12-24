@@ -2,6 +2,7 @@ import { log, notify } from './audit.ts'
 import { token } from './crypto.ts'
 import { many, one, run, type Db, type Row } from './db.ts'
 import { roughly } from './format.ts'
+import { push } from './ops.ts'
 import { activate } from './tickets.ts'
 
 const OPS_PER_TURN = 150
@@ -54,6 +55,8 @@ export async function exchange(db: Db, router: Row, body: string): Promise<strin
     }
   }
 
+  await receiveImport(db, router, lines)
+
   const now = Date.now()
   const uptime = int(uptimeS)
   const gap = router.last_seen ? Math.round((now - router.last_seen.getTime()) / 1000) : 0
@@ -83,11 +86,31 @@ export async function exchange(db: Db, router: Row, body: string): Promise<strin
   if (ops.length) {
     next = token(9)
     // Le redémarrage est confirmé dès l'envoi : le rejouer ferait redémarrer en boucle.
-    await run(db, `update router_ops set sent_batch = $2, acked_at = case when line = 'R|' then now() end where id = any($1::bigint[])`,
+    await run(db, `update router_ops set sent_batch = $2, acked_at = case when line in ('R|','V|') then now() end where id = any($1::bigint[])`,
       ops.map((o) => o.id), next)
   }
   const fast = router.fast_until && router.fast_until.getTime() > now ? 1 : 0
   return [`wz1|${Math.floor(now / 1000)}|${fast}|${next}|`, ...ops.map((o) => `${o.id}|${o.line}`), 'end', ''].join('\n')
+}
+
+/** Tickets et profils lus sur un routeur déjà géré par MikhMon : Q profil, U utilisateur, N position et total. */
+async function receiveImport(db: Db, router: Row, lines: string[]): Promise<void> {
+  if (router.import_state !== 'reading') return
+  for (const line of lines) {
+    const f = line.split('|')
+    if (f[0] === 'Q') {
+      await run(db, `insert into import_profiles (router_id, name, rate, devices, meta) values ($1, $2, $3, $4, $5) on conflict do nothing`,
+        router.id, f[1], f[2] ?? '', Math.max(1, int(f[3])), f.slice(4).join('|'))
+    } else if (f[0] === 'U' && f.length >= 9) {
+      await run(db, `insert into import_users (router_id, name, password, profile, limit_s, limit_bytes, disabled, uptime_s, comment)
+        values ($1, $2, $3, $4, $5, $6, $7, $8, $9) on conflict do nothing`,
+      router.id, f[1], f[2], f[3], int(f[4]), int(f[5]), f[6] === '1', int(f[7]), f.slice(8).join('|').slice(0, 200))
+    } else if (f[0] === 'N') {
+      const next = int(f[1]) + 100
+      if (next < int(f[2])) await push(db, router.id, `M|${next}|`)
+      else await run(db, `update routers set import_state = 'ready', import_at = now() where id = $1`, router.id)
+    }
+  }
 }
 
 /** Déclare hors ligne les routeurs silencieux, et prévient leur gérant. */

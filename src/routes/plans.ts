@@ -9,10 +9,13 @@ import { amount, body, found, id, integer, text } from '../input.ts'
 import { badge, empty, field, flash, options, page } from '../layout.ts'
 import { planLine, pushAll } from '../ops.ts'
 
-const UNITS: [number, string][] = [[60, 'minutes'], [3600, 'heures'], [86400, 'jours']]
+export const UNITS: [number, string][] = [[60, 'minutes'], [3600, 'heures'], [86400, 'jours']]
+
+/** La plus grande unité qui tombe juste. */
+export const unitOf = (s: number) => (s % 86400 === 0 ? 86400 : s % 3600 === 0 ? 3600 : 60)
 
 const form = (org: Row, p?: Row) => {
-  const unit = p ? (p.duration_s % 86400 === 0 ? 86400 : p.duration_s % 3600 === 0 ? 3600 : 60) : 3600
+  const unit = p ? unitOf(p.duration_s) : 3600
   return html`<form method="post" class="form card">
     ${field('Nom', html`<input name="name" value="${p?.name ?? ''}" required maxlength="40" placeholder="Journée">`)}
     ${field(`Prix (${org.currency})`, html`<input name="price" inputmode="decimal" value="${p ? p.price / 10 ** org.decimals : ''}" required>`, p ? 'Le nouveau prix vaut pour les prochains tickets. Ceux déjà créés gardent le leur.' : undefined)}

@@ -17,6 +17,9 @@
 :if ($run) do={
   :set wzBusy $up
   :local reboot false
+  :local update false
+  # Position de lecture des tickets deja presents (import), ou vide
+  :local imp ""
   :onerror err in={
     :local go true
     :local turn 0
@@ -61,6 +64,36 @@
             :set lines ($lines . "S|" . ($g->"user") . "|" . ($g->"mac-address") . "|" . ($g->"address") . "|" . ([:tonsec ($g->"uptime")] / 1000000000) . "|" . ($g->"bytes-in") . "|" . ($g->"bytes-out") . "\n")
           } do={}
         }
+      }
+
+      # Import demande par le gerant : profils puis utilisateurs, 100 a la fois
+      :if ([:len $imp] > 0) do={
+        :local from [:tonum $imp]
+        :if ($from = 0) do={
+          :foreach i in=[/ip/hotspot/user/profile/find where !(name~"^wz[0-9]")] do={
+            :local g [/ip/hotspot/user/profile/get $i]
+            :local o [:pick [:tostr ($g->"on-login")] 0 200]
+            :local a [:find $o "(\""]
+            :local b [:find $o "\")"]
+            :local meta ""
+            :if (([:typeof $a] = "num") && ([:typeof $b] = "num")) do={ :set meta [:pick $o ($a + 2) $b] }
+            :set lines ($lines . "Q|" . ($g->"name") . "|" . ($g->"rate-limit") . "|" . ($g->"shared-users") . "|" . $meta . "\n")
+          }
+        }
+        :local k 0
+        :foreach i in=[/ip/hotspot/user/find where !(comment~"^wz,")] do={
+          :if (($k >= $from) && ($k < ($from + 100))) do={
+            :local g [/ip/hotspot/user/get $i]
+            :local max 0
+            :if ([:typeof ($g->"limit-uptime")] = "time") do={ :set max ([:tonsec ($g->"limit-uptime")] / 1000000000) }
+            :local off 0
+            :if (($g->"disabled") = true) do={ :set off 1 }
+            :set lines ($lines . "U|" . ($g->"name") . "|" . ($g->"password") . "|" . ($g->"profile") . "|" . $max . "|" . ($g->"limit-bytes-total") . "|" . $off . "|" . ([:tonsec ($g->"uptime")] / 1000000000) . "|" . ($g->"comment") . "\n")
+          }
+          :set k ($k + 1)
+        }
+        :set lines ($lines . "N|" . $from . "|" . $k . "\n")
+        :set imp ""
       }
 
       :local up2 ([:tonsec [/system/resource/get uptime]] / 1000000000)
@@ -152,7 +185,8 @@
               /ip/hotspot/cookie/remove [find where user=$x]
               /ip/hotspot/active/remove [find where user=$x]
             }
-            :if (($op = "B") || ($op = "U")) do={
+            # B : bloquer. G : toujours autoriser. U : revenir a la normale
+            :if (($op = "B") || ($op = "U") || ($op = "G")) do={
               /ip/hotspot/ip-binding/remove [find where mac-address=$x comment="wifizone"]
             }
             :if ($op = "B") do={
@@ -160,6 +194,7 @@
               /ip/hotspot/active/remove [find where mac-address=$x]
               /ip/hotspot/host/remove [find where mac-address=$x]
             }
+            :if ($op = "G") do={ /ip/hotspot/ip-binding/add mac-address=$x type=bypassed comment="wifizone" }
             # Pages de connexion affichees aux clients
             :if ($op = "L") do={
               :foreach h in=[/ip/hotspot/find] do={
@@ -171,6 +206,8 @@
               }
             }
             :if ($op = "R") do={ :set reboot true }
+            :if ($op = "V") do={ :set update true }
+            :if ($op = "M") do={ :set imp $x }
           } do={
             :log warning "wifizone: ordre $id ($op) refuse : $e"
             :set wzFail ($wzFail . $id . ",")
@@ -183,5 +220,13 @@
     :set wzDown true
   }
   :set wzBusy
+  :if ($update) do={
+    :onerror e in={
+      /system/package/update/set channel=stable
+      /system/package/update/check-for-updates once
+      :delay 15s
+      :if ([/system/package/update/get installed-version] != [/system/package/update/get latest-version]) do={ /system/package/update/install }
+    } do={ :log warning "wifizone: mise a jour impossible ($e)" }
+  }
   :if ($reboot) do={ /system/reboot }
 }

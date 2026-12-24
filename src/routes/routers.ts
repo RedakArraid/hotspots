@@ -6,15 +6,17 @@ import { sha256, token } from '../crypto.ts'
 import { many, one, pool, run, tx, type Row } from '../db.ts'
 import { UserError } from '../errors.ts'
 import { duration, plural, roughly, when } from '../format.ts'
-import { html } from '../html.ts'
-import { body, found, id, mac, text } from '../input.ts'
-import { empty, field, flash, options, page } from '../layout.ts'
-import { push, pushAll } from '../ops.ts'
+import { html, raw } from '../html.ts'
+import { body, found, id, mac, query, text } from '../input.ts'
+import { badge, empty, field, flash, options, page } from '../layout.ts'
+import { AGENT_VERSION, push, pushAll } from '../ops.ts'
 import { installCommand } from '../routeros.ts'
 import { stateBadge } from './dashboard.ts'
 
 const get = async (req: FastifyRequest) => found(await one(pool,
   'select * from routers where id = $1 and org_id = $2 and deleted_at is null', id((req.params as { id: string }).id), req.org.id))
+
+const PORTS = Array.from({ length: 13 }, (_, i) => `ether${i + 1}`)
 
 const online = (r: Row) => {
   if (r.state !== 'online') throw new UserError('Le routeur est hors ligne. Attendez son retour pour lui envoyer cet ordre.')
@@ -48,7 +50,7 @@ export default async function (app: FastifyInstance) {
     const add = html`<a class="btn" href="/app/routeurs/nouveau">Ajouter un routeur</a>`
     return page(req, reply, 'Routeurs', list.length ? html`<section class="card"><ul class="rows">${list.map((r) => html`<li>
       <div><a href="/app/routeurs/${r.id}"><b>${r.name}</b></a><small>${[r.place, r.board, r.state === 'online' && plural(r.active_count, 'client connecté', 'clients connectés')].filter(Boolean).join(' · ')}</small></div>${stateBadge(r)}</li>`)}</ul></section>
-      <p><a href="/app/routeurs/appareils">Appareils bloqués</a></p>`
+      <p><a href="/app/routeurs/appareils">Appareils bloqués ou toujours autorisés</a></p>`
       : empty('Aucun routeur', 'Ajoutez votre premier routeur MikroTik. Il suffit de coller une ligne dans WinBox.', add), list.length ? add : undefined)
   })
 
@@ -66,51 +68,79 @@ export default async function (app: FastifyInstance) {
   })
 
   app.get('/app/routeurs/appareils', async (req, reply) => {
-    const list = await many(pool, 'select * from blocked_devices where org_id = $1 order by created_at desc', req.org.id)
-    return page(req, reply, 'Appareils bloqués', html`
-      <p>Un appareil bloqué n’a plus accès au Wi-Fi client, sur tous vos routeurs. Un téléphone peut changer d’adresse MAC : le blocage n’est pas une garantie.</p>
+    const list = await many(pool, 'select * from devices where org_id = $1 order by created_at desc', req.org.id)
+    return page(req, reply, 'Appareils', html`
+      <p>Un appareil bloqué n’a plus accès au Wi-Fi client. Un appareil autorisé passe sans ticket : une caisse, une imprimante, votre téléphone. La règle vaut sur tous vos routeurs. Un téléphone peut changer d’adresse MAC : un blocage n’est donc pas une garantie.</p>
       ${list.length ? html`<section class="card"><ul class="rows">${list.map((d) => html`<li><div><b class="code">${d.mac}</b><small>${d.note}</small></div>
-        <form method="post" action="/app/routeurs/appareils/${d.id}/debloquer"><button class="btn quiet">Débloquer</button></form></li>`)}</ul></section>` : ''}
-      <form method="post" class="form card"><h2>Bloquer un appareil</h2>
+        <div class="btns">${d.allowed ? badge('ok', 'Toujours autorisé') : badge('bad', 'Bloqué')}<form method="post" action="/app/routeurs/appareils/${d.id}/debloquer"><button class="btn quiet">Retirer</button></form></div></li>`)}</ul></section>` : ''}
+      <form method="post" class="form card"><h2>Ajouter un appareil</h2>
+        ${field('Règle', html`<select name="allowed">${options([['', 'Bloquer'], ['1', 'Toujours autoriser, sans ticket']])}</select>`)}
         ${field('Adresse MAC', html`<input name="mac" required placeholder="6C:3B:6B:12:34:56" class="code">`)}
         ${field('Note', html`<input name="note" maxlength="120">`, 'Facultatif : pour vous en souvenir.')}
-        <button class="btn">Bloquer cet appareil</button></form>`)
+        <button class="btn">Enregistrer</button></form>`)
   })
 
   app.post('/app/routeurs/appareils', async (req, reply) => {
     const b = body(req)
     const m = mac(text(b, 'mac', 'Adresse MAC', 30))
+    const allowed = b.allowed === '1'
     await tx(async (db) => {
-      await run(db, 'insert into blocked_devices (org_id, mac, note) values ($1, $2, $3) on conflict (org_id, mac) do update set note = excluded.note', req.org.id, m, text(b, 'note', 'Note', 120, false))
-      await pushAll(db, req.org.id, `B|${m}|`)
-      await log(db, req.org.id, req.user.email, `Appareil ${m} bloqué sur tous les routeurs.`)
+      await run(db, 'insert into devices (org_id, mac, note, allowed) values ($1, $2, $3, $4) on conflict (org_id, mac) do update set note = excluded.note, allowed = excluded.allowed', req.org.id, m, text(b, 'note', 'Note', 120, false), allowed)
+      await pushAll(db, req.org.id, `${allowed ? 'G' : 'B'}|${m}|`)
+      await log(db, req.org.id, req.user.email, `Appareil ${m} ${allowed ? 'toujours autorisé' : 'bloqué'} sur tous les routeurs.`)
     })
-    flash(reply, `L’appareil ${m} est bloqué. Vos routeurs l’appliquent dans la minute.`)
+    flash(reply, `L’appareil ${m} est ${allowed ? 'autorisé' : 'bloqué'}. Vos routeurs l’appliquent dans la minute.`)
     return reply.redirect('/app/routeurs/appareils')
   })
 
   app.post('/app/routeurs/appareils/:id/debloquer', async (req, reply) => {
     await tx(async (db) => {
-      const d = found(await one(db, 'delete from blocked_devices where id = $1 and org_id = $2 returning mac', id((req.params as any).id), req.org.id))
+      const d = found(await one(db, 'delete from devices where id = $1 and org_id = $2 returning mac', id((req.params as any).id), req.org.id))
       await pushAll(db, req.org.id, `U|${d.mac}|`)
-      await log(db, req.org.id, req.user.email, `Appareil ${d.mac} débloqué.`)
+      await log(db, req.org.id, req.user.email, `Appareil ${d.mac} : règle retirée.`)
     })
-    flash(reply, 'Appareil débloqué.')
+    flash(reply, 'Règle retirée.')
     return reply.redirect('/app/routeurs/appareils')
+  })
+
+  app.post('/app/routeurs/:id/hotspot', async (req, reply) => {
+    const r = await get(req)
+    const b = body(req)
+    const ports = [b.ports ?? []].flat().filter((p) => PORTS.includes(p))
+    const ssid = text(b, 'ssid', 'Nom du Wi-Fi', 32, false)
+    if (!/^[\w .'-]*$/.test(ssid)) throw new UserError('Le nom du Wi-Fi contient des lettres sans accent, des chiffres, des espaces, des points ou des tirets.')
+    if (!ports.length && !ssid) throw new UserError('Choisissez au moins un port, ou le Wi-Fi intégré.')
+    await run(pool, 'update routers set setup = $2 where id = $1', r.id, JSON.stringify({ ports, ssid }))
+    return reply.redirect(`/app/routeurs/${r.id}/relier`)
+  })
+  app.post('/app/routeurs/:id/hotspot/annuler', async (req, reply) => {
+    const r = await get(req)
+    await run(pool, 'update routers set setup = null where id = $1', r.id)
+    return reply.redirect(`/app/routeurs/${r.id}/relier`)
   })
 
   app.get('/app/routeurs/:id/relier', async (req, reply) => {
     const r = await get(req)
+    if (query(req).hotspot) {
+      return page(req, reply, `Créer le hotspot de ${r.name}`, html`<form method="post" action="/app/routeurs/${r.id}/hotspot" class="form card">
+        <p>La ligne d’installation créera aussi le réseau des clients : adresses, pare-feu, page de connexion. Votre réseau privé reste séparé.</p>
+        <fieldset><legend>Où est branchée la borne Wi-Fi des clients ?</legend><div class="checks">${PORTS.map((p) => html`<label class="check"><input type="checkbox" name="ports" value="${p}" ${r.setup?.ports.includes(p) ? raw('checked') : ''}><span>${p}</span></label>`)}</div>
+          <small>Le port d’arrivée d’internet, souvent ether1, ne convient pas. N’utilisez pas non plus le port de l’ordinateur qui sert à l’installation.</small></fieldset>
+        ${field('Nom du Wi-Fi intégré', html`<input name="ssid" maxlength="32" value="${r.setup?.ssid ?? ''}" placeholder="WIFI ZONE">`, 'Seulement si le routeur a son propre Wi-Fi, comme un hAP. Il servira alors uniquement aux clients. Laissez vide si vous utilisez une borne.')}
+        <button class="btn">Continuer</button></form>
+        <p class="muted">Un RB5009 avec un hAP ax3 ? Le dossier <code>routeros/base</code> contient leur configuration complète, à suivre dans <code>docs/ROUTEUR.md</code>.</p>`)
+    }
     const cmd = installCommand(await enroll(r.id))
     return page(req, reply, `Relier ${r.name}`, html`<section class="card" data-wait="/app/routeurs/${r.id}/etat" data-since="${r.last_seen?.getTime() ?? 0}">
       <ol class="guide">
-        <li>Sur un ordinateur relié au routeur, ouvrez WinBox puis <b>New Terminal</b>. Il faut RouterOS 7.19 ou plus récent, et un hotspot déjà en place.</li>
+        <li>Sur un ordinateur relié au routeur, ouvrez WinBox puis <b>New Terminal</b>. Il faut RouterOS 7.19 ou plus récent.${r.setup ? html` Sur un modèle récent, tapez d’abord <code>/system/device-mode/print</code> : si <code>hotspot</code> est à <code>no</code>, tapez <code>/system/device-mode/update hotspot=yes</code> puis débranchez et rebranchez l’alimentation dans les 5 minutes.` : ' Le hotspot doit déjà être en place.'}</li>
         <li>Collez cette ligne et validez.<pre class="cmd"><code>${cmd}</code></pre><button type="button" class="btn quiet" data-copy=".cmd code">Copier la ligne</button></li>
         <li>Gardez cette page ouverte. Elle change dès que le routeur répond, en moins d’une minute.</li>
       </ol>
       <p class="waiting" role="status">En attente du routeur…</p></section>
       <p class="muted">Cette ligne sert une seule fois et expire dans 24 heures. Elle donne accès à ce routeur : ne la partagez pas.</p>
-      <details class="card"><summary>Le routeur n’a pas encore de hotspot</summary><p>Le dossier <code>routeros/base</code> du projet contient une configuration complète pour un RB5009 et un hAP ax3. Suivez <code>docs/ROUTEUR.md</code>, puis revenez ici.</p></details>`)
+      ${r.setup ? html`<section class="card"><p>Cette ligne crée aussi le hotspot${r.setup.ports.length ? ` sur ${r.setup.ports.join(', ')}` : ''}${r.setup.ssid ? `, avec le Wi-Fi intégré « ${r.setup.ssid} »` : ''}. Si un hotspot existe déjà, il est gardé tel quel.</p><div class="btns"><a class="btn quiet" href="?hotspot=1">Changer</a><form method="post" action="/app/routeurs/${r.id}/hotspot/annuler"><button class="linkish">Ne pas créer de hotspot</button></form></div></section>`
+      : html`<section class="card"><p>Le routeur n’a pas encore de hotspot ? La plateforme peut le créer en même temps.</p><a class="btn quiet" href="?hotspot=1">Créer aussi le hotspot</a></section>`}`)
   })
 
   app.get('/app/routeurs/:id/etat', async (req, reply) => {
@@ -131,6 +161,7 @@ export default async function (app: FastifyInstance) {
       <div data-refresh>
       ${r.state === 'offline' ? html`<p class="note bad">Sans réponse depuis ${roughly((Date.now() - r.last_seen) / 1000)}. Les tickets déjà actifs continuent si le routeur est allumé. Les nouveaux tickets partiront dès son retour.</p>` : ''}
       ${r.state === 'online' && !r.clock_ok ? html`<p class="note wait">L’heure du routeur n’est pas encore confirmée. Le décompte des nouveaux tickets démarrera ensuite. Si ce message reste, vérifiez System puis NTP Client.</p>` : ''}
+      ${r.agent < AGENT_VERSION && r.state === 'online' ? html`<p class="note wait">Les scripts de ce routeur sont anciens. <a href="/app/routeurs/${r.id}/relier">Reliez-le à nouveau</a> pour profiter des dernières fonctions. Vos tickets sont gardés.</p>` : ''}
       ${ops!.n ? html`<p class="note wait">${plural(ops!.n, 'ordre en attente', 'ordres en attente')} d’envoi au routeur.</p>` : ''}
       ${failed.length ? html`<p class="note bad">Le routeur a refusé ${plural(failed.length, 'ordre récent', 'ordres récents')}. Le détail est dans son journal : tapez <code>/log/print where message~"wifizone"</code>.</p>` : ''}
       <section class="card"><dl class="facts">
@@ -150,6 +181,7 @@ export default async function (app: FastifyInstance) {
         <a class="btn quiet" href="/app/routeurs/${r.id}/modifier">Modifier</a>
         ${act('pages', 'Renvoyer les pages de connexion')}
         ${act('redemarrer', 'Redémarrer', 'quiet', `Redémarrer ${r.name} ? Les clients seront coupés environ deux minutes.`)}
+        <a class="btn quiet" href="/app/routeurs/${r.id}/importer">Importer depuis MikhMon</a>
         <a class="btn quiet" href="/app/routeurs/${r.id}/relier">Relier à nouveau</a>
         ${act('retirer', 'Retirer ce routeur', 'danger', `Retirer ${r.name} ? Ses tickets non utilisés seront supprimés. Les ventes restent dans l’historique.`)}
       </div><p class="muted">« Relier à nouveau » sert après une remise à zéro ou un changement d’appareil : les tickets y sont recréés.</p></section>`)

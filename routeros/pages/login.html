@@ -6,7 +6,7 @@
 main{width:100%;max-width:380px;background:#fff;border-radius:14px;padding:28px 24px}h1{margin:0 0 4px;font-size:1.5rem;line-height:1.2}p{margin:8px 0}
 label{display:block;font-weight:600;margin:20px 0 6px}input[type=text]{width:100%;padding:14px;font:600 1.5rem ui-monospace,monospace;letter-spacing:.12em;text-align:center;border:2px solid #232d6b;border-radius:8px;background:#fff;color:#161a35}
 button,.buy{display:block;width:100%;margin-top:12px;padding:14px;border:0;border-radius:8px;font:600 1.05rem system-ui,sans-serif;text-align:center;text-decoration:none;cursor:pointer}
-button{background:#f3b32b;color:#161a35}.buy{border:2px solid #c9cde2;color:#232d6b}.err{background:#fdeceb;color:#8f1d16;border-radius:8px;padding:10px 12px}.msg{color:#4d5274}a{color:#232d6b}
+button{background:#f3b32b;color:#161a35}.buy{border:2px solid #c9cde2;color:#232d6b}.err{background:#fdeceb;color:#8f1d16;border-radius:8px;padding:10px 12px}summary{margin-top:14px;color:#232d6b;font-size:.95rem;cursor:pointer}.msg{color:#4d5274}a{color:#232d6b}
 :focus-visible{outline:3px solid #7d8bff;outline-offset:2px}
 </style></head><body>
 <form name="chap" action="$(link-login-only)" method="post" hidden>
@@ -16,23 +16,27 @@ $(if error)<p class="err" id="err" role="alert">$(error)</p>$(endif)
 <form name="login" action="$(link-login-only)" method="post">
 <label for="code">Code du ticket</label>
 <input type="text" id="code" name="username" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="32" required>
+<details><summary>Mon ticket a aussi un mot de passe</summary><label for="pass">Mot de passe</label><input type="text" id="pass" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="64"></details>
 <input type="hidden" name="password"><input type="hidden" name="dst" value="$(link-orig)"><input type="hidden" name="popup" value="false">
 <button>Se connecter</button></form>
 <a class="buy" href="%%PORTAL%%?mac=$(mac-esc)">Voir les tarifs et acheter</a>
 %%PHONE%%</main>
 $(if chap-id)<script src="/md5.js"></script>$(endif)
 <script>
-var f=document.forms.login,e=document.getElementById('err');
+var f=document.forms.login,e=document.getElementById('err'),k=document.getElementById('pass'),again='';
+function keep(v){try{var o=sessionStorage.wz||'';sessionStorage.wz=v;return o}catch(x){return''}}
 if(e){var t=e.textContent;
-if(/not found|invalid|password|disabled|no longer/i.test(t))e.textContent='Ce code est inconnu ou terminé. Vérifiez chaque caractère.';
+if(/not found|invalid|password|disabled|no longer/i.test(t)){var o=keep(''),l=o.toLowerCase().replace(/[^a-z0-9]/g,'');if(o&&l!==o)again=l;e.textContent='Ce code est inconnu ou terminé. Vérifiez chaque caractère.'}
 else if(/uptime|limit reached|traffic|quota/i.test(t))e.textContent='Ce ticket est épuisé. Achetez-en un autre.';
 else if(/simultaneous|no more sessions/i.test(t))e.textContent='Ce ticket est déjà utilisé sur un autre appareil.'}
 f.onsubmit=function(){
-var c=f.username.value.toLowerCase().replace(/[^a-z0-9]/g,'');f.username.value=c;f.password.value=c;
+var c=f.username.value.replace(/\s/g,''),p=k.value||c;f.username.value=c;f.password.value=p;keep(k.value?'':c);
 $(if chap-id)
-var h=document.forms.chap;h.username.value=c;h.password.value=hexMD5('$(chap-id)'+c+'$(chap-challenge)');h.submit();return false;
+var h=document.forms.chap;h.username.value=c;h.password.value=hexMD5('$(chap-id)'+p+'$(chap-challenge)');h.submit();return false;
 $(endif)
 return !!c};
-var m=/[?&]wz=([a-z0-9]{6,10})(&|$)/.exec(location.search);
-if(m){f.username.value=m[1];if(!e)f.querySelector('button').click()}
+var m=/[?&]wz=([\w.@-]{4,64})(&|$)/.exec(location.search);
+// Majuscule ajoutée par le clavier du téléphone : second essai, une seule fois.
+if(again){f.username.value=again;f.querySelector('button').click()}
+else if(m){f.username.value=m[1];if(!e)f.querySelector('button').click()}
 </script></body></html>
