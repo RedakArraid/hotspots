@@ -14,7 +14,7 @@ import { AGENT_VERSION, push, pushAll } from '../ops.ts'
 import { installCommand } from '../routeros.ts'
 import { stateBadge } from './dashboard.ts'
 
-const get = async (req: FastifyRequest) => found(await one(pool,
+export const getRouter = async (req: FastifyRequest) => found(await one(pool,
   'select * from routers where id = $1 and org_id = $2 and deleted_at is null and ($3::bigint[] is null or id = any($3))', id((req.params as { id: string }).id), req.org.id, req.scope))
 
 const PORTS = Array.from({ length: 13 }, (_, i) => `ether${i + 1}`)
@@ -121,7 +121,7 @@ export default async function (app: FastifyInstance) {
   })
 
   app.post('/app/routeurs/:id/hotspot', async (req, reply) => {
-    const r = await get(req)
+    const r = await getRouter(req)
     const b = body(req)
     const ports = [b.ports ?? []].flat().filter((p) => PORTS.includes(p))
     const ssid = text(b, 'ssid', 'Nom du Wi-Fi', 32, false)
@@ -131,13 +131,13 @@ export default async function (app: FastifyInstance) {
     return reply.redirect(`/app/routeurs/${r.id}/relier`)
   })
   app.post('/app/routeurs/:id/hotspot/annuler', async (req, reply) => {
-    const r = await get(req)
+    const r = await getRouter(req)
     await run(pool, 'update routers set setup = null where id = $1', r.id)
     return reply.redirect(`/app/routeurs/${r.id}/relier`)
   })
 
   app.get('/app/routeurs/:id/relier', async (req, reply) => {
-    const r = await get(req)
+    const r = await getRouter(req)
     if (query(req).hotspot) {
       return page(req, reply, `Créer le hotspot de ${r.name}`, html`<form method="post" action="/app/routeurs/${r.id}/hotspot" class="form card">
         <p>La ligne d’installation créera aussi le réseau des clients : adresses, pare-feu, page de connexion. Votre réseau privé reste séparé.</p>
@@ -161,12 +161,12 @@ export default async function (app: FastifyInstance) {
   })
 
   app.get('/app/routeurs/:id/etat', async (req, reply) => {
-    const r = await get(req)
+    const r = await getRouter(req)
     return reply.send({ online: r.state === 'online', seen: r.last_seen?.getTime() ?? 0, url: `/app/routeurs/${r.id}` })
   })
 
   app.get('/app/routeurs/:id', async (req, reply) => {
-    const r = await get(req)
+    const r = await getRouter(req)
     if (r.state === 'pending') return reply.redirect(`/app/routeurs/${r.id}/relier`)
     const [events, ops, failed, lost] = await Promise.all([
       many(pool, 'select * from router_events where router_id = $1 order by at desc limit 12', r.id),
@@ -207,7 +207,7 @@ export default async function (app: FastifyInstance) {
   })
 
   app.get('/app/routeurs/:id/diagnostic', async (req, reply) => {
-    const r = await get(req)
+    const r = await getRouter(req)
     const [ops, failed, cuts, prov] = await Promise.all([
       one(pool, 'select count(*) n, min(created_at) oldest from router_ops where router_id = $1 and acked_at is null', r.id),
       one(pool, `select count(*) n from router_ops where router_id = $1 and failed and acked_at > now() - interval '7 days'`, r.id),
@@ -235,7 +235,7 @@ export default async function (app: FastifyInstance) {
       <p><a href="/app/routeurs/${r.id}">Revenir au routeur</a></p>`)
   })
   app.post('/app/routeurs/:id/mettre-a-jour', async (req, reply) => {
-    const r = await get(req)
+    const r = await getRouter(req)
     online(r)
     if (r.agent < 2) throw new UserError('Reliez d’abord ce routeur à nouveau : ses scripts sont trop anciens.')
     await push(pool, r.id, 'V|')
@@ -245,11 +245,11 @@ export default async function (app: FastifyInstance) {
   })
 
   app.get('/app/routeurs/:id/modifier', async (req, reply) => {
-    const r = await get(req)
+    const r = await getRouter(req)
     return page(req, reply, `Modifier ${r.name}`, form(req.org, r))
   })
   app.post('/app/routeurs/:id/modifier', async (req, reply) => {
-    const r = await get(req)
+    const r = await getRouter(req)
     await run(pool, 'update routers set name = $2, place = $3, timezone = $4 where id = $1', r.id, ...read(req))
     await log(pool, req.org.id, req.user.email, `Routeur « ${r.name} » modifié.`)
     flash(reply, 'Routeur modifié.')
@@ -257,7 +257,7 @@ export default async function (app: FastifyInstance) {
   })
 
   app.post('/app/routeurs/:id/deconnecter', async (req, reply) => {
-    const r = await get(req)
+    const r = await getRouter(req)
     online(r)
     const code = text(body(req), 'code', 'Ticket', 64)
     if (!/^[\w.@:-]+$/.test(code)) throw new UserError('Code inconnu.')
@@ -267,20 +267,20 @@ export default async function (app: FastifyInstance) {
     return reply.redirect(`/app/routeurs/${r.id}`)
   })
   app.post('/app/routeurs/:id/rendre', async (req, reply) => {
-    const r = await get(req)
+    const r = await getRouter(req)
     const n = await tx((db) => giveBack(db, r, id(body(req).event), req.user.email))
     if (n === null) throw new UserError('Le temps de cette coupure a déjà été rendu, ou elle date de plus de 3 jours.')
     flash(reply, n ? `${plural(n, 'ticket prolongé', 'tickets prolongés')}. Le routeur l’applique dans la minute.` : 'Aucun ticket n’était en cours pendant cette coupure.')
     return reply.redirect(`/app/routeurs/${r.id}`)
   })
   app.post('/app/routeurs/:id/pages', async (req, reply) => {
-    const r = await get(req)
+    const r = await getRouter(req)
     await push(pool, r.id, 'L|')
     flash(reply, 'Les pages de connexion seront mises à jour au prochain échange.')
     return reply.redirect(`/app/routeurs/${r.id}`)
   })
   app.post('/app/routeurs/:id/redemarrer', async (req, reply) => {
-    const r = await get(req)
+    const r = await getRouter(req)
     online(r)
     await push(pool, r.id, 'R|')
     await log(pool, req.org.id, req.user.email, `Redémarrage de « ${r.name} » demandé.`)
@@ -288,7 +288,7 @@ export default async function (app: FastifyInstance) {
     return reply.redirect(`/app/routeurs/${r.id}`)
   })
   app.post('/app/routeurs/:id/retirer', async (req, reply) => {
-    const r = await get(req)
+    const r = await getRouter(req)
     await tx(async (db) => {
       await run(db, `update routers set deleted_at = now(), token_hash = null, enroll_hash = null, active_count = 0, active_list = '[]' where id = $1`, r.id)
       // Un ticket valable partout suit un autre routeur du compte, s'il en reste un.

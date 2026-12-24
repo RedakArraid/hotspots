@@ -12,19 +12,19 @@ import { pushFor } from '../ops.ts'
 import { ticketMessage, whatsapp } from '../share.ts'
 import { createBatch, cut, MAX_BATCH, removeUnused, suspend } from '../tickets.ts'
 
-const STATUS: Record<string, [string, 'ok' | 'bad' | 'wait' | 'off']> = {
+export const STATUS: Record<string, [string, 'ok' | 'bad' | 'wait' | 'off']> = {
   new: ['Pas utilisé', 'off'], active: ['En cours', 'ok'], expired: ['Terminé', 'wait'], deleted: ['Supprimé', 'bad'],
 }
-const PER_PAGE = 100
+export const PER_PAGE = 100
 const ALL = 'Tous les routeurs'
 
 /** Un ticket valable partout n'a de routeur qu'à sa première connexion. */
-const routerOf = (t: Row) => (t.everywhere && (t.status ?? 'new') === 'new' ? ALL : t.router)
+export const routerOf = (t: Row) => (t.everywhere && (t.status ?? 'new') === 'new' ? ALL : t.router)
 const statusBadge = (t: Row) => t.suspended && ['new', 'active'].includes(t.status) ? badge('bad', 'Suspendu') : badge(STATUS[t.status]![1], STATUS[t.status]![0])
 
 const PRINT: Record<string, string> = { grille: 'Grille, 4 par ligne', compact: 'Compact, 6 par ligne', grand: 'Grand, 2 par ligne', liste: 'Liste à cocher', rouleau: 'Rouleau 58 mm (imprimante de caisse)' }
 
-const getBatch = async (req: FastifyRequest) => found(await one(pool, `select b.*, p.name plan, p.price plan_price, r.name router, r.timezone, r.login_host, v.name vendor,
+export const getBatch = async (req: FastifyRequest) => found(await one(pool, `select b.*, p.name plan, p.price plan_price, r.name router, r.timezone, r.login_host, v.name vendor,
     (select count(*) from tickets t where t.batch_id = b.id and t.status = 'new') left_n,
     (select count(*) from tickets t where t.batch_id = b.id and t.status in ('active','expired')) used_n,
     (select count(*) from tickets t where t.batch_id = b.id and t.suspended and t.status in ('new','active')) suspended_n
@@ -46,6 +46,25 @@ const macSearch = (s: string) => {
   return /^[0-9A-F]{6,12}$/.test(hex) && (s.length >= 12 || /[:.-]/.test(s)) ? hex.replace(/..(?=.)/g, '$&:') : ''
 }
 
+type Who = Pick<FastifyRequest, 'org' | 'scope'>
+/** Une ligne de plus que la page : elle dit s'il y a une suite. */
+export const findBatches = (req: Who, pageNo: number) =>
+  many(pool, `select b.*, p.name plan, r.name router, r.timezone, v.name vendor,
+          (select count(*) from tickets t where t.batch_id = b.id and t.status = 'new') left_n
+        from batches b join plans p on p.id = b.plan_id join routers r on r.id = b.router_id left join vendors v on v.id = b.vendor_id
+        where b.org_id = $1 and ($3::bigint[] is null or b.router_id = any($3)) order by b.id desc limit 21 offset $2`, req.org.id, (pageNo - 1) * 20, req.scope)
+export const findTickets = (req: Who, search: string, filters: { status: string; router: number; vendor: number; batch: number }, pageNo: number) =>
+  many(pool, `select t.*, p.name plan, r.name router, r.timezone, v.name vendor from tickets t
+          join plans p on p.id = t.plan_id join routers r on r.id = t.router_id left join vendors v on v.id = t.vendor_id
+        where t.org_id = $1 and ($9::bigint[] is null or t.router_id = any($9)) and ($2 = '' or lower(t.code) like '%' || $2 || '%' or ($8 <> '' and t.mac like $8 || '%')) and (t.status = $3 or ($3 = '' and (t.status <> 'deleted' or $2 <> '')))
+          and ($4 = 0 or t.router_id = $4) and ($5 = 0 or t.vendor_id = $5) and ($6 = 0 or t.batch_id = $6)
+        order by t.id desc limit ${PER_PAGE + 1} offset $7`,
+      req.org.id, search.replace(/[%_\\]/g, '\\$&'), filters.status, filters.router, filters.vendor, filters.batch, (pageNo - 1) * PER_PAGE, macSearch(search), req.scope)
+
+export const getTicket = async (req: FastifyRequest) => found(await one(pool, `select t.*, p.name plan, p.lock_device, r.name router, r.timezone, r.login_host, v.name vendor, b.name batch, c.id customer_id, c.name customer
+  from tickets t join plans p on p.id = t.plan_id join routers r on r.id = t.router_id left join vendors v on v.id = t.vendor_id left join batches b on b.id = t.batch_id left join customers c on c.ticket_id = t.id and c.archived_at is null
+  where t.id = $1 and t.org_id = $2 and ($3::bigint[] is null or t.router_id = any($3))`, id((req.params as any).id), req.org.id, req.scope))
+
 export default async function (app: FastifyInstance) {
   app.addHook('preHandler', requireOrg)
 
@@ -56,16 +75,8 @@ export default async function (app: FastifyInstance) {
     const filters = { status: Object.hasOwn(STATUS, q.etat ?? '') ? q.etat! : '', router: Number(q.routeur) || 0, vendor: Number(q.vendeur) || 0, batch: Number(q.lot) || 0 }
     const filtered = !!(search || filters.status || filters.router || filters.vendor || filters.batch)
     const [batches, list, routers, vendors, stock] = await Promise.all([
-      filtered ? [] : many(pool, `select b.*, p.name plan, r.name router, r.timezone, v.name vendor,
-          (select count(*) from tickets t where t.batch_id = b.id and t.status = 'new') left_n
-        from batches b join plans p on p.id = b.plan_id join routers r on r.id = b.router_id left join vendors v on v.id = b.vendor_id
-        where b.org_id = $1 and ($3::bigint[] is null or b.router_id = any($3)) order by b.id desc limit 21 offset $2`, req.org.id, (pageNo - 1) * 20, req.scope),
-      filtered ? many(pool, `select t.*, p.name plan, r.name router, r.timezone, v.name vendor from tickets t
-          join plans p on p.id = t.plan_id join routers r on r.id = t.router_id left join vendors v on v.id = t.vendor_id
-        where t.org_id = $1 and ($9::bigint[] is null or t.router_id = any($9)) and ($2 = '' or lower(t.code) like '%' || $2 || '%' or ($8 <> '' and t.mac like $8 || '%')) and (t.status = $3 or ($3 = '' and (t.status <> 'deleted' or $2 <> '')))
-          and ($4 = 0 or t.router_id = $4) and ($5 = 0 or t.vendor_id = $5) and ($6 = 0 or t.batch_id = $6)
-        order by t.id desc limit ${PER_PAGE + 1} offset $7`,
-      req.org.id, search.replace(/[%_\\]/g, '\\$&'), filters.status, filters.router, filters.vendor, filters.batch, (pageNo - 1) * PER_PAGE, macSearch(search), req.scope) : [],
+      filtered ? [] : findBatches(req, pageNo),
+      filtered ? findTickets(req, search, filters, pageNo) : [],
       many(pool, 'select id, name from routers where org_id = $1 and deleted_at is null and ($2::bigint[] is null or id = any($2)) order by name', req.org.id, req.scope),
       many(pool, 'select id, name from vendors where org_id = $1 and archived_at is null order by name', req.org.id),
       filtered || pageNo > 1 ? [] : many(pool, `select p.name plan, case when t.everywhere then 'Tous les routeurs' else r.name end router, count(*) n, count(*) filter (where t.vendor_id is not null) held from tickets t join plans p on p.id = t.plan_id join routers r on r.id = t.router_id
@@ -209,10 +220,6 @@ export default async function (app: FastifyInstance) {
     flash(reply, `${plural(n, 'ticket')} ${on ? 'suspendu' : 'rétabli'}${n > 1 ? 's' : ''}. Vos routeurs l’appliquent dans la minute.`)
     return reply.redirect(`/app/tickets/lots/${b.id}`)
   })
-
-  const getTicket = async (req: FastifyRequest) => found(await one(pool, `select t.*, p.name plan, p.lock_device, r.name router, r.timezone, r.login_host, v.name vendor, b.name batch, c.id customer_id, c.name customer
-    from tickets t join plans p on p.id = t.plan_id join routers r on r.id = t.router_id left join vendors v on v.id = t.vendor_id left join batches b on b.id = t.batch_id left join customers c on c.ticket_id = t.id and c.archived_at is null
-    where t.id = $1 and t.org_id = $2 and ($3::bigint[] is null or t.router_id = any($3))`, id((req.params as any).id), req.org.id, req.scope))
 
   app.get('/app/tickets/:id', async (req, reply) => {
     const t = await getTicket(req)
