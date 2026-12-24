@@ -7,7 +7,16 @@ export async function push(db: Db, routerId: number, line: string): Promise<void
   await run(db, 'insert into router_ops (router_id, line) values ($1, $2)', routerId, line)
 }
 
-export const planLine = (p: Row) => `P|${profileName(p.id)}|${ros(p.up_kbps)}/${ros(p.down_kbps)}|${p.devices}|`
+export const planLine = (p: Row) =>
+  `P|${profileName(p.id)}|${ros(p.up_kbps)}/${ros(p.down_kbps)}|${p.devices}|${p.lock_mac ? '1|' : ''}`
+
+export const accountLine = (a: Row) => {
+  const quotaBytes = a.quota_mb ? Math.round(a.quota_mb * 1048576) : 0
+  const expires = a.expires_at ? Math.floor(new Date(a.expires_at).getTime() / 1000) : ''
+  return `A|${a.username}|${a.password}|${profileName(a.plan_id)}|${quotaBytes}|${expires}|`
+}
+
+export const removeAccountLine = (username: string) => `X|${username}|`
 
 /** Envoie un ordre à tous les routeurs rattachés du compte. */
 export async function pushAll(db: Db, orgId: number, line: string): Promise<void> {
@@ -38,6 +47,10 @@ export async function resync(db: Db, router: Row): Promise<void> {
   for (const b of await many(db, 'select mac from blocked_devices where org_id = $1 order by id', router.org_id)) {
     await push(db, router.id, `B|${b.mac}|`)
   }
+  const accounts = await many(db, `select * from client_accounts
+    where org_id = $1 and (router_id is null or router_id = $2) and status = 'active'
+      and (expires_at is null or expires_at > now()) order by id`, router.org_id, router.id)
+  for (const a of accounts) await push(db, router.id, accountLine(a))
   await run(db, `update tickets set synced_at = null where router_id = $1 and status in ('new','active')`, router.id)
   await pushTickets(db, 'router_id', router.id)
 }

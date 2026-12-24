@@ -12,8 +12,8 @@ if (await one(pool, 'select 1 from orgs limit 1')) {
   process.exit(1)
 }
 const password = token(9)
-const org = (await one(pool, `insert into orgs (name, country, currency, decimals, timezone, webhook_key, phone, portal_message, pay_provider, online_enabled)
-  values ('Zone du Carrefour', 'CI', 'XOF', 0, 'Africa/Abidjan', $1, '2250700000000', 'Tickets aussi en vente à la boutique.', 'demo', $2) returning *`, token(), config.testPayments))!
+const org = (await one(pool, `insert into orgs (name, country, currency, decimals, timezone, webhook_key, phone, portal_message, pay_provider, online_enabled, online_mode, referral_code, paid_until)
+  values ('Zone du Carrefour', 'CI', 'XOF', 0, 'Africa/Abidjan', $1, '2250700000000', 'Tickets aussi en vente à la boutique.', 'demo', $2, 'platform', 'WZ-DEMO01', current_date + 7) returning *`, token(), config.testPayments))!
 await run(pool, `insert into users (org_id, email, name, pass_hash) values ($1, 'demo@exemple.ci', 'Démo', $2)`, org.id, await hashPassword(password))
 
 const plans: Row[] = []
@@ -54,6 +54,13 @@ for (const [i, sim] of sims.entries()) {
   for (const [j, t] of mine.entries()) sim.active.set(t.code, { mac: `6C:3B:6B:${i}0:00:${String(j + 10)}`, since: sim.now() - 600 * (j + 1) })
 }
 await sims[2]!.sync()
+await run(pool, `insert into client_accounts (org_id, plan_id, username, password, status, expires_at)
+  values ($1, $2, 'bijou', 'wifi2026', 'active', null), ($1, $3, 'ladji', 'wifi2026', 'active', now() + interval '30 days')`, org.id, plans[3]!.id, plans[3]!.id)
+await run(pool, `insert into notifications (org_id, kind, title, body, link)
+  values ($1, 'online', 'Routeur de nouveau en ligne', 'Le routeur « Carrefour » est revenu en ligne après 7 min.', '/app/routeurs'),
+         ($1, 'info', 'Bienvenue sur Wifizone', 'Découvrez les nouveaux outils : Clients connectés, Comptes clients, Mon crédit et Parrainage.', '/app/guides')`, org.id)
+const reqId = (await one(pool, `insert into support_requests (org_id, subject, status, kind) values ($1, 'Vérification de mon routeur', 'open', 'support') returning id`, org.id))!
+await run(pool, `insert into support_messages (request_id, from_team, author, body) values ($1, false, 'Démo', 'Bonjour, pouvez-vous vérifier la configuration NTP de mon routeur ?')`, reqId.id)
 console.log(`Démonstration prête : ${config.publicUrl}/connexion\n  demo@exemple.ci\n  ${password}\nLes routeurs simulés tournent tant que ce programme reste ouvert (Ctrl+C pour arrêter).`)
 for (;;) {
   for (const sim of sims.slice(0, 2)) { sim.uptime += 5; sim.tick(); await sim.sync().catch((e) => console.error(e.message)) }

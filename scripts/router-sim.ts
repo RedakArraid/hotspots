@@ -2,7 +2,7 @@
  * Routeur simulé : rejoue ce que font wz-agent, wz-tick et wz-login,
  * avec une horloge réglable. Sert aux tests et à la démonstration.
  */
-interface User { profile: string; seconds: number; bytes: number; comment: string; disabled: boolean }
+interface User { profile: string; seconds: number; bytes: number; comment: string; disabled: boolean; password?: string; mac?: string }
 
 export class RouterSim {
   readonly url: string
@@ -33,7 +33,11 @@ export class RouterSim {
   login(code: string, mac: string): boolean {
     const u = this.users.get(code)
     if (!u || u.disabled || this.blocked.has(mac)) return false
-    if (u.comment.startsWith('wz,N,')) u.comment = `wz,A,${this.now() + Number(u.comment.slice(5))},${this.now()},${mac}`
+    if (u.mac && u.mac !== mac) return false
+    if (u.comment.startsWith('wz,N,')) {
+      if (this.profiles.get(u.profile)?.endsWith(' lock')) u.mac = mac
+      u.comment = `wz,A,${this.now() + Number(u.comment.slice(5))},${this.now()},${mac}`
+    }
     this.active.set(code, { mac, since: this.now() })
     return true
   }
@@ -75,10 +79,18 @@ export class RouterSim {
 
   private apply([, op, x = '', ...v]: string[]): void {
     const u = this.users.get(x)
-    if (op === 'P') this.profiles.set(x, `${v[0]} ${v[1]}`)
+    if (op === 'P') this.profiles.set(x, `${v[0]} ${v[1]}${v[2] === '1' ? ' lock' : ''}`)
     if (op === 'T' && !u) {
       if (!this.profiles.has(v[0]!)) throw new Error(`profil ${v[0]} absent`)
       this.users.set(x, { profile: v[0]!, seconds: Number(v[1]), bytes: Number(v[2]), comment: v[3] ? `wz,R,${v[3]},${v[4]},` : `wz,N,${v[1]}`, disabled: false })
+    }
+    if (op === 'A') {
+      if (!this.profiles.has(v[1]!)) throw new Error(`profil ${v[1]} absent`)
+      this.users.set(x, { profile: v[1]!, password: v[0]!, seconds: 0, bytes: Number(v[2]), comment: `wz,C,${v[3] ?? ''},`, disabled: false })
+    }
+    if (op === 'X') {
+      if (u?.comment.startsWith('wz,C,')) this.users.delete(x)
+      this.active.delete(x)
     }
     if ((op === 'D' || op === 'C') && u?.comment.startsWith('wz,N,')) this.users.delete(x)
     if (op === 'C' && u && /^wz,[AR],/.test(u.comment)) { u.disabled = true; u.comment = `wz,X${u.comment.slice(4)}` }

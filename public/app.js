@@ -1,18 +1,50 @@
 // Chaque page fonctionne sans ce fichier, sauf la copie et les mises à jour automatiques.
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('/public/sw.js').catch(() => {})
+}
+
+document.addEventListener('keydown', (e) => {
+  if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey) return
+  const tag = document.activeElement?.tagName
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || document.activeElement?.isContentEditable) return
+  const input = document.querySelector('[data-quick-search]')
+  if (input) { e.preventDefault(); input.focus(); input.select?.() }
+})
+
 document.addEventListener('click', async (e) => {
   const t = e.target.closest('button, a')
   if (!t) return
-  if (t.dataset.copy) {
-    const src = document.querySelector(t.dataset.copy)
+  if (t.dataset.setInput) {
+    const target = t.closest('form')?.querySelector(`[name="${t.dataset.setInput}"]`)
+    if (target) { target.value = t.dataset.setValue ?? ''; target.dispatchEvent(new Event('input', { bubbles: true })); target.focus() }
+    return
+  }
+  if (t.dataset.copy || t.dataset.copyText) {
+    const val = t.dataset.copyText ?? document.querySelector(t.dataset.copy)?.textContent ?? ''
     const before = t.textContent
-    try { await navigator.clipboard.writeText(src.textContent); t.textContent = 'Copié' } catch {
-      getSelection().selectAllChildren(src); t.textContent = 'Sélectionné : faites Ctrl+C'
+    try { await navigator.clipboard.writeText(val); t.textContent = 'Copié' } catch {
+      const src = t.dataset.copy && document.querySelector(t.dataset.copy)
+      if (src) { getSelection().selectAllChildren(src); t.textContent = 'Sélectionné : faites Ctrl+C' }
+      else { prompt('Copiez ce texte :', val) }
     }
-    setTimeout(() => { t.textContent = before }, 2500)
+    setTimeout(() => { t.textContent = before }, 2200)
   }
   if ('print' in t.dataset) window.print()
   if ('menu' in t.dataset) t.setAttribute('aria-expanded', String(document.body.classList.toggle('menu')))
   if ('back' in t.dataset && history.length > 1) { e.preventDefault(); history.back() }
+})
+
+document.addEventListener('change', (e) => {
+  const sel = e.target.closest('[data-speed-preset]')
+  if (!sel) return
+  const map = { standard: ['2', '5'], fast: ['5', '10'], unlimited: ['100', '100'] }
+  const pair = map[sel.value]
+  if (!pair) return
+  const form = sel.closest('form')
+  if (!form) return
+  const up = form.querySelector('[name="up"]')
+  const down = form.querySelector('[name="down"]')
+  if (up && down) { up.value = pair[0]; down.value = pair[1] }
 })
 
 document.addEventListener('submit', (e) => {
@@ -27,6 +59,7 @@ for (const form of document.querySelectorAll('[data-select]')) {
   const boxes = [...form.querySelectorAll('[name=ids]')]
   const all = form.querySelector('[data-all]')
   const button = form.querySelector('.selection button')
+  if (!all || !button) continue
   const label = button.textContent
   const update = () => {
     const n = boxes.filter((b) => b.checked).length

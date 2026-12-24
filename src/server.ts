@@ -10,15 +10,26 @@ import { UserError } from './errors.ts'
 import { html } from './html.ts'
 import { shell } from './layout.ts'
 import agent from './routes/agent.ts'
+import associates, { publicInvitations } from './routes/associates.ts'
 import auth from './routes/auth.ts'
+import clientAccounts from './routes/client-accounts.ts'
+import clientsConnected from './routes/clients-connected.ts'
+import credit from './routes/credit.ts'
 import dashboard from './routes/dashboard.ts'
+import exportsRoute from './routes/exports.ts'
+import guides from './routes/guides.ts'
+import notifications from './routes/notifications.ts'
 import plans from './routes/plans.ts'
 import portal from './routes/portal.ts'
+import referral from './routes/referral.ts'
 import routers from './routes/routers.ts'
 import sales from './routes/sales.ts'
+import search from './routes/search.ts'
+import services from './routes/services.ts'
 import settings, { teamSecurity } from './routes/settings.ts'
 import support, { team } from './routes/support.ts'
 import tickets from './routes/tickets.ts'
+import vendorPortal from './routes/vendor-portal.ts'
 import vendors from './routes/vendors.ts'
 import { startWorker } from './worker.ts'
 
@@ -57,7 +68,13 @@ export async function build(): Promise<FastifyInstance> {
   })
   app.setNotFoundHandler((_req, reply) => reply.code(404).type('text/html').send(failure(404, 'Cette page n’existe pas.')))
 
-  for (const routes of [agent, auth, portal, dashboard, routers, plans, tickets, vendors, sales, settings, support, team, teamSecurity]) await app.register(routes)
+  for (const routes of [
+    agent, auth, publicInvitations, portal,
+    dashboard, search, clientsConnected, clientAccounts, routers, plans, tickets,
+    vendors, vendorPortal, associates, sales,
+    credit, referral, services, notifications, exportsRoute, guides,
+    settings, support, team, teamSecurity,
+  ]) await app.register(routes)
   return app
 }
 

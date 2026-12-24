@@ -5,7 +5,7 @@ import { one, pool, run, type Row } from './db.ts'
 import { UserError } from './errors.ts'
 
 declare module 'fastify' {
-  interface FastifyRequest { user: Row; org: Row }
+  interface FastifyRequest { user: Row; org: Row; vendor?: Row }
 }
 
 const COOKIE = 'wz_session'
@@ -34,8 +34,36 @@ export async function requireOrg(req: FastifyRequest, reply: FastifyReply) {
   const user = await load(req)
   if (!user) return reply.redirect('/connexion')
   if (!user.org_id) return reply.redirect('/equipe')
+  if (user.role === 'vendor') return reply.redirect('/vendeur')
+  if (req.method === 'POST' && user.role === 'viewer' && !req.url.startsWith('/deconnexion')) {
+    throw new UserError('Votre rôle en lecture seule ne permet pas cette action.', 403)
+  }
   req.user = user
-  req.org = (await one(pool, `select *, paid_until < current_date as unpaid from orgs where id = $1`, user.org_id))!
+  req.org = (await one(pool, `select *, paid_until < current_date as unpaid,
+      (select count(*)::int from notifications n where n.org_id = orgs.id and n.read_at is null and n.dismissed_at is null) as unread_notifs
+    from orgs where id = $1`, user.org_id))!
+}
+
+/** Réserve une action au propriétaire du compte. */
+export function requireOwner(req: FastifyRequest): void {
+  if (req.user.role !== 'owner') {
+    throw new UserError('Seul le propriétaire du compte peut effectuer cette action.', 403)
+  }
+}
+
+/** Réserve une page aux vendeurs connectés. */
+export async function requireVendor(req: FastifyRequest, reply: FastifyReply) {
+  const user = await load(req)
+  if (!user) return reply.redirect('/connexion')
+  if (!user.org_id) return reply.redirect('/equipe')
+  if (user.role !== 'vendor' || !user.vendor_id) return reply.redirect('/app')
+  const vendor = await one(pool, 'select * from vendors where id = $1 and org_id = $2', user.vendor_id, user.org_id)
+  if (!vendor || vendor.suspended) {
+    throw new UserError('Votre accès vendeur est suspendu. Contactez votre gérant.', 403)
+  }
+  req.user = user
+  req.vendor = vendor
+  req.org = (await one(pool, `select *, paid_until < current_date as unpaid, 0::int as unread_notifs from orgs where id = $1`, user.org_id))!
 }
 
 /** Réserve une page à l'équipe de la plateforme. */

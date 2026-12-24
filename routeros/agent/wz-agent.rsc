@@ -106,7 +106,16 @@
           :onerror e in={
             :if ($op = "P") do={
               :if ([:len [/ip/hotspot/user/profile/find where name=$x]] = 0) do={ /ip/hotspot/user/profile/add name=$x }
-              /ip/hotspot/user/profile/set [find where name=$x] rate-limit=($f->3) shared-users=[:tonum ($f->4)] on-login=[/system/script/get [find where name="wz-login"] source]
+              /ip/hotspot/user/profile/set [find where name=$x] rate-limit=($f->3) shared-users=[:tonum ($f->4)] on-login=[/system/script/get [find where name="wz-login"] source] comment=[:tostr ($f->5)]
+            }
+            :if ($op = "A") do={
+              /ip/hotspot/user/remove [find where name=$x comment~"^wz,C,"]
+              /ip/hotspot/user/add name=$x password=($f->3) profile=($f->4) limit-bytes-total=[:tonum ($f->5)] comment=("wz,C," . ($f->6) . ",")
+            }
+            :if ($op = "X") do={
+              /ip/hotspot/user/remove [find where name=$x comment~"^wz,C,"]
+              /ip/hotspot/cookie/remove [find where user=$x]
+              /ip/hotspot/active/remove [find where user=$x]
             }
             :if ($op = "T") do={
               :if ([:len [/ip/hotspot/user/find where name=$x]] = 0) do={

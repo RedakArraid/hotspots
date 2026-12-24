@@ -1,0 +1,17 @@
+{
+  "name": "Wifizone",
+  "short_name": "Wifizone",
+  "description": "Gestion de zones Wi-Fi payantes pour routeurs MikroTik",
+  "start_url": "/app",
+  "display": "standalone",
+  "background_color": "#f3f4fa",
+  "theme_color": "#232d6b",
+  "icons": [
+    {
+      "src": "/public/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

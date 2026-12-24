@@ -3,7 +3,7 @@ name: wifizone-essai
 services:
   app:
     build: .
-    ports: ["3000:3000"]
+    ports: ["${APP_PORT:-3000}:3000"]
     environment:
       # Pour relier un vrai routeur, mettez l'adresse de l'ordinateur sur le réseau, par exemple http://192.168.88.10:3000
       PUBLIC_URL: ${PUBLIC_URL:-http://localhost:3000}

@@ -59,10 +59,15 @@ export async function exchange(db: Db, router: Row, body: string): Promise<strin
     if (router.state === 'pending') await log(db, router.org_id, 'Plateforme', `Le routeur « ${router.name} » est relié.`)
     else {
       await notify(db, router.org_id, `🟢 ${router.name} est revenu en ligne après ${roughly(gap)}. ${restarted
-        ? 'Il a redémarré : coupure de courant probable.' : 'Il est resté allumé : coupure internet probable.'}`)
+        ? 'Il a redémarré : coupure de courant probable.' : 'Il est resté allumé : coupure internet probable.'}`, { kind: 'online', title: 'Routeur de nouveau en ligne', link: `/app/routeurs/${router.id}` })
     }
   } else if (restarted) {
     await run(db, `insert into router_events (router_id, kind, gap_s) values ($1, 'restart', $2)`, router.id, gap)
+    const count = await one(db, `select count(*)::int n from router_events where router_id = $1 and kind = 'restart' and at > now() - interval '24 hours'`, router.id)
+    const recent = await one(db, `select 1 from notifications where org_id = $1 and kind = 'restart' and link = $2 and created_at > now() - interval '6 hours' limit 1`, router.org_id, `/app/routeurs/${router.id}`)
+    if ((count?.n ?? 0) >= 3 && !recent) {
+      await notify(db, router.org_id, `⚠️ ${router.name} a redémarré ${count!.n} fois au cours des dernières 24 heures. Vérifiez son alimentation électrique.`, { kind: 'restart', title: 'Routeur qui redémarre souvent', link: `/app/routeurs/${router.id}` })
+    }
   }
   await run(db, `update routers set state = 'online', state_since = case when state = 'online' then state_since else now() end,
       last_seen = now(), version = $2, board = $3, uptime_s = $4, clock_ok = $5, login_host = $6, active_count = $7, active_list = $8
@@ -91,7 +96,7 @@ export async function detectOffline(db: Db, afterS: number): Promise<number> {
     where state = 'online' and deleted_at is null and last_seen < now() - make_interval(secs => $1) returning *`, afterS)
   for (const r of lost) {
     await run(db, `insert into router_events (router_id, kind) values ($1, 'offline')`, r.id)
-    await notify(db, r.org_id, `🔴 ${r.name} ne répond plus depuis ${roughly(Math.round((Date.now() - r.last_seen.getTime()) / 1000))}. Vérifiez le courant et internet. Les tickets déjà actifs continuent de fonctionner si le routeur est allumé.`)
+    await notify(db, r.org_id, `🔴 ${r.name} ne répond plus depuis ${roughly(Math.round((Date.now() - r.last_seen.getTime()) / 1000))}. Vérifiez le courant et internet. Les tickets déjà actifs continuent de fonctionner si le routeur est allumé.`, { kind: 'offline', title: 'Routeur hors ligne', link: `/app/routeurs/${r.id}` })
   }
   return lost.length
 }
