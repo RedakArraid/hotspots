@@ -19,7 +19,8 @@ p { margin: 0 0 12px; max-width: 68ch; } a { color: var(--link); } small, .muted
 .skip { position: absolute; left: -999px; } .skip:focus { left: 8px; top: 8px; background: var(--card); padding: 8px; z-index: 9; }
 .i { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; flex: none; }
 
-/* Cadre */
+/* Cadre. Le fond de la page prolonge la barre de gauche sur toute la hauteur. */
+.app { min-height: 100vh; background: linear-gradient(var(--indigo), var(--indigo)) 0 0 / 232px 100% no-repeat, var(--bg); }
 .side { position: fixed; inset: 0 auto 0 0; width: 232px; background: var(--indigo); color: #fff; padding: 24px 12px 16px; display: flex; flex-direction: column; overflow-y: auto; }
 .brand { font-weight: 700; font-size: 1.35rem; text-decoration: none; color: inherit; } .side .brand { padding: 0 12px 20px; }
 .links { display: grid; gap: 2px; } .links a { display: flex; gap: 12px; align-items: center; padding: 10px 12px; border-radius: 8px; color: #d5d9f3; text-decoration: none; }
@@ -96,6 +97,7 @@ details > summary { cursor: pointer; font-weight: 600; color: var(--link); paddi
 @media print { @page { margin: 8mm; } body { background: #fff; color: #000; } .toolbar { display: none; } .sheet { padding: 0; } .receipt { border: 0; background: #fff; } .receipt * { color: #000; } }
 
 @media (max-width: 860px) {
+  .app { background: var(--bg); }
   .side { display: none; width: auto; inset: 0 0 64px; z-index: 5; } .menu .side { display: flex; } .app main { margin: 0; padding: 20px 16px 96px; }
   .tabs { display: flex; position: fixed; inset: auto 0 0; height: 64px; background: var(--card); border-top: 1px solid var(--line); z-index: 6; } .tabs a, .tabs button { flex: 1; display: grid; justify-items: center; align-content: center; gap: 2px; font: 500 .75rem system-ui, sans-serif; color: var(--muted); text-decoration: none; background: none; border: 0; cursor: pointer; } .tabs [aria-current], .tabs [aria-expanded=true] { color: var(--link); font-weight: 700; }
   .today { grid-template-columns: 1fr; } .today dl { border-left: 0; border-top: 2px dashed #ffffff59; } .gate { grid-template-columns: 1fr; } .gate aside { padding: 24px 20px; } .gate aside .stub, .gate aside p:last-child { display: none; } .gate main { padding: 28px 20px 48px; align-self: start; }
