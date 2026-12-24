@@ -19,6 +19,7 @@ Lancement prévu en Côte d'Ivoire et au Bénin. Les autres pays s'ouvrent par c
 | Associés | Gérant, technicien ou lecture seule, limités à certains routeurs si besoin |
 | Alertes | Dans la plateforme et sur Telegram |
 | Sécurité | Double vérification, alerte de nouvel appareil, journal impossible à modifier, dépannage par l'équipe avec accord du gérant |
+| Application mobile | Android et iOS, pour les gérants et les vendeurs. Le vendeur peut vendre sans réseau |
 | Équipe | Comptes, abonnements payés en ligne, tarifs publics, parrainage, démonstration publique, pages légales |
 
 Trois choix importants :
@@ -55,6 +56,10 @@ docker compose -f docker-compose.dev.yml exec app node scripts/demo.ts
 
 La seconde commande crée un compte de démonstration avec trois routeurs simulés et affiche ses identifiants. Ouvrez http://localhost:3000.
 
+## Application mobile
+
+Le dossier `mobile/` contient une seule application pour Android et iOS. L'essayer sur un téléphone, puis la publier : [docs/APPLICATION.md](docs/APPLICATION.md).
+
 ## Développer
 
 Node.js 22.18 ou plus récent et PostgreSQL 16 ou plus récent. Le TypeScript s'exécute sans compilation.
@@ -75,6 +80,7 @@ Les tests créent puis suppriment leur propre base. L'utilisateur doit donc pouv
 | `src/countries.ts` | Fiche de chaque pays : devise, téléphone, paiements, règles |
 | `routeros/agent/` | Scripts installés sur les routeurs |
 | `routeros/base/` | Configuration complète d'un RB5009 et d'un hAP ax3 |
+| `mobile/` | Application Android et iOS (React Native, Expo) |
 | `simulateur/` | Routeur RouterOS et téléphone virtuels |
 | `migrations/` | Structure de la base, appliquée au démarrage |
 

@@ -55,7 +55,7 @@ for (const [i, sim] of sims.entries()) {
   for (const [j, t] of mine.entries()) sim.active.set(t.code, { mac: `6C:3B:6B:${i}0:00:${String(j + 10)}`, since: sim.now() - 600 * (j + 1) })
 }
 await sims[2]!.sync()
-console.log(`Démonstration prête : ${config.publicUrl}/connexion\n  demo@exemple.ci\n  ${password}\nLes routeurs simulés tournent tant que ce programme reste ouvert (Ctrl+C pour arrêter).`)
+console.log(`Démonstration prête : ${config.webUrl}/connexion\n  demo@exemple.ci\n  ${password}\nLes routeurs simulés tournent tant que ce programme reste ouvert (Ctrl+C pour arrêter).`)
 for (;;) {
   for (const sim of sims.slice(0, 2)) { sim.uptime += 5; sim.tick(); await sim.sync().catch((e) => console.error(e.message)) }
   await new Promise((r) => setTimeout(r, 5000))

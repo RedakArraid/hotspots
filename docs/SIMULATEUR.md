@@ -41,6 +41,16 @@ Le premier lancement télécharge environ 1 à 2 Go. Le routeur met ensuite une 
 2. Créez un forfait. Pour voir un ticket expirer vite, choisissez une durée de 5 minutes.
 3. Routeurs, Ajouter un routeur. La page affiche une ligne à copier.
 
+### Votre espace équipe
+
+C'est l'espace de l'exploitant : vous, qui proposez la plateforme aux gérants. Dans une seconde fenêtre Terminal, dans le dossier `hotspots` :
+
+```sh
+docker compose -f docker-compose.sim.yml exec app node scripts/admin.ts vous@exemple.com "Votre nom"
+```
+
+Ouvrez le lien affiché et choisissez votre mot de passe. Prenez une autre adresse e-mail que celle de votre compte de gérant. Pour voir les deux espaces à la fois, ouvrez l'un des deux dans une fenêtre de navigation privée.
+
 ## 4. Relier le routeur
 
 **Avec WinBox :** connectez-vous à `127.0.0.1` avec l'utilisateur `admin`, sans mot de passe. S'il demande un nouveau mot de passe, annulez. Ouvrez New Terminal, collez la ligne et validez.

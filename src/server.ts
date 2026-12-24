@@ -14,6 +14,7 @@ import agent from './routes/agent.ts'
 import api from './routes/api.ts'
 import associates from './routes/associates.ts'
 import auth from './routes/auth.ts'
+import backoffice from './routes/backoffice.ts'
 import billing from './routes/billing.ts'
 import connected from './routes/connected.ts'
 import comfort from './routes/comfort.ts'
@@ -37,7 +38,7 @@ import vendors from './routes/vendors.ts'
 import { startWorker } from './worker.ts'
 
 const origin = new URL(config.publicUrl).origin
-const origins = new Set([origin, ...config.extraOrigins])
+const origins = new Set([origin, new URL(config.webUrl).origin, ...config.extraOrigins])
 // Appelés par des routeurs, des prestataires ou des navigateurs captifs, jamais avec une session.
 const NO_SESSION = /^\/(agent|api\/|notifications\/|p\/|paiement-fictif\/)/
 
@@ -74,7 +75,7 @@ export async function build(): Promise<FastifyInstance> {
   })
   app.setNotFoundHandler((req, reply) => wantsJson(req) ? reply.code(404).send({ error: 'Cette page n’existe pas.' }) : reply.code(404).type('text/html').send(failure(404, 'Cette page n’existe pas.')))
 
-  for (const routes of [agent, auth, portal, dashboard, routers, plans, tickets, vendors, sales, settings, support, team, teamSecurity, billing, platform, legal, vendorApp, importer, associates, site, customers, connected, reports, comfort, loginEditor, api]) await app.register(routes)
+  for (const routes of [agent, auth, portal, dashboard, routers, plans, tickets, vendors, sales, settings, support, team, teamSecurity, billing, platform, legal, vendorApp, importer, associates, site, customers, connected, reports, comfort, loginEditor, backoffice, api]) await app.register(routes)
   return app
 }
 

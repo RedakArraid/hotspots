@@ -107,12 +107,12 @@ export default async function (app: FastifyInstance) {
     const t = token()
     await run(pool, `insert into vendor_invites (token_hash, vendor_id, expires_at) values ($1, $2, now() + interval '7 days')`, sha256(t), v.id)
     await log(pool, req.org.id, req.user.email, `Lien d’accès créé pour le vendeur « ${v.name} ».`)
-    const link = `${config.publicUrl}/vendeur/acces/${t}`
+    const link = `${config.webUrl}/vendeur/acces/${t}`
     if (fromApp(req)) return { link, message: `Bonjour ${v.name}, voici votre accès pour vendre les tickets Wi-Fi de ${req.org.name} : ${link}` }
     return page(req, reply, `Accès de ${v.name}`, html`<section class="card"><p>Envoyez ce lien à ${v.name}. Il sert une fois et expire dans 7 jours. Le vendeur y choisit son mot de passe.</p>
       <pre class="cmd"><code>${link}</code></pre><div class="btns"><a class="btn" target="_blank" rel="noopener" href="${whatsapp(`Bonjour ${v.name}, voici votre accès pour vendre les tickets Wi-Fi de ${req.org.name} : ${link}`, v.phone)}">Envoyer par WhatsApp</a>
       <button class="btn quiet" type="button" data-copy=".cmd code">Copier le lien</button></div></section>
-      <p class="muted">Ensuite, il se connecte sur ${config.publicUrl}/vendeur avec son numéro +${v.phone}.</p><p><a href="/app/vendeurs/${v.id}">Revenir à la fiche</a></p>`)
+      <p class="muted">Ensuite, il se connecte sur ${config.webUrl}/vendeur avec son numéro +${v.phone}.</p><p><a href="/app/vendeurs/${v.id}">Revenir à la fiche</a></p>`)
   })
   app.post('/app/vendeurs/:id/suspendre', async (req, reply) => {
     const v = await getVendor(req)

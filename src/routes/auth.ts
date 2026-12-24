@@ -89,7 +89,7 @@ export default async function (app: FastifyInstance) {
         select $1, id, now() + interval '1 hour' from users u where email = $2
           and (select count(*) from password_resets r where r.user_id = u.id and expires_at > now()) < 5 returning user_id`, sha256(t), email)
       // Envoyé sans attendre : la durée de la réponse ne doit pas dire si le compte existe.
-      if (u) sendMail(email, 'Votre nouveau mot de passe', `Bonjour,\n\nOuvrez ce lien pour choisir un nouveau mot de passe. Il sert une fois et expire dans une heure :\n${config.publicUrl}/mot-de-passe/${t}\n\nSi vous n’avez rien demandé, ignorez ce message : votre mot de passe ne change pas.`)
+      if (u) sendMail(email, 'Votre nouveau mot de passe', `Bonjour,\n\nOuvrez ce lien pour choisir un nouveau mot de passe. Il sert une fois et expire dans une heure :\n${config.webUrl}/mot-de-passe/${t}\n\nSi vous n’avez rien demandé, ignorez ce message : votre mot de passe ne change pas.`)
         .catch((e) => console.error('E-mail de mot de passe non envoyé :', e.message))
     }
     return reply.type('text/html').send(gate('Regardez vos e-mails', html`<p>Si un compte existe avec cette adresse, un lien vient de lui être envoyé. Pensez à regarder les indésirables.</p>
@@ -141,7 +141,7 @@ export default async function (app: FastifyInstance) {
       const user = (await one(db, 'insert into users (org_id, email, name, pass_hash) values ($1, $2, $3, $4) returning id',
         org.id, email, text(b, 'name', 'Votre nom', 80), hash))!
       await log(db, org.id, email, 'Compte créé.')
-      await notifyTeam(db, 'Nouveau compte', `🆕 Nouveau compte : « ${b.org} », ${def.name}. ${config.publicUrl}/equipe/comptes/${org.id}`)
+      await notifyTeam(db, 'Nouveau compte', `🆕 Nouveau compte : « ${b.org} », ${def.name}. ${config.webUrl}/equipe/comptes/${org.id}`)
       return user.id
     })
     await openSession(reply, userId)
@@ -150,13 +150,13 @@ export default async function (app: FastifyInstance) {
   })
 
   const invite = async (raw: string) => {
-    const i = await one(pool, 'select i.*, o.name org from user_invites i join orgs o on o.id = i.org_id where token_hash = $1 and expires_at > now()', sha256(raw))
+    const i = await one(pool, 'select i.*, o.name org from user_invites i left join orgs o on o.id = i.org_id where token_hash = $1 and expires_at > now()', sha256(raw))
     if (!i) throw new UserError('Cette invitation n’est plus valable. Demandez-en une nouvelle.', 404)
     return i
   }
   app.get('/invitation/:token', async (req, reply) => {
     const i = await invite((req.params as any).token)
-    return reply.type('text/html').send(gate(`Rejoindre ${i.org}`, html`<form method="post" class="form"><p>Votre adresse : <b>${i.email}</b>. Vos droits : ${ROLES[i.role]![0].toLowerCase()}.</p>
+    return reply.type('text/html').send(gate(i.org ? `Rejoindre ${i.org}` : `Rejoindre l’équipe ${config.appName}`, html`<form method="post" class="form"><p>Votre adresse : <b>${i.email}</b>. ${i.org ? `Vos droits : ${ROLES[i.role]![0].toLowerCase()}.` : 'Cet accès ouvre l’espace équipe.'}</p>
       ${field('Votre nom', html`<input name="name" autocomplete="name" required maxlength="80">`)}${field('Choisissez un mot de passe', html`<input name="password" type="password" autocomplete="new-password" minlength="10" required>`, '10 caractères au moins.')}
       <button class="btn">Ouvrir mon accès</button></form>`))
   })
@@ -167,13 +167,13 @@ export default async function (app: FastifyInstance) {
     const u = await tx(async (db) => {
       if (!await run(db, 'delete from user_invites where token_hash = $1', i.token_hash)) throw new UserError('Cette invitation a déjà servi.', 404)
       if (await one(db, 'select 1 from users where email = $1', i.email)) throw new UserError('Un compte existe déjà avec cette adresse.')
-      const made = (await one(db, 'insert into users (org_id, email, name, pass_hash, role, router_ids) values ($1, $2, $3, $4, $5, $6) returning id', i.org_id, i.email, text(b, 'name', 'Votre nom', 80), hash, i.role, i.router_ids))!
+      const made = (await one(db, 'insert into users (org_id, email, name, pass_hash, role, router_ids, is_super) values ($1, $2, $3, $4, $5, $6, $1::bigint is null) returning id', i.org_id, i.email, text(b, 'name', 'Votre nom', 80), hash, i.role, i.router_ids))!
       await log(db, i.org_id, i.email, 'Invitation acceptée.')
       return made
     })
     await openSession(reply, u.id)
     await newDevice(req, reply, u.id)
-    return reply.redirect('/app')
+    return reply.redirect(i.org_id ? '/app' : '/equipe')
   })
 
   app.get('/mot-de-passe/:token', async (req, reply) => {

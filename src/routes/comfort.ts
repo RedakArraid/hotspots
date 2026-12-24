@@ -37,7 +37,7 @@ export default async function (app: FastifyInstance) {
     if (!days) return page(req, reply, 'Parrainage', html`<p>Le parrainage n’est pas ouvert pour le moment.</p>`)
     const code = req.org.ref_code ?? (await one(pool, 'update orgs set ref_code = coalesce(ref_code, $2) where id = $1 returning ref_code', req.org.id, token(6)))!.ref_code
     const list = await many(pool, 'select name, created_at, referral_paid from orgs where referred_by = $1 order by id desc limit 100', req.org.id)
-    const link = `${config.publicUrl}/inscription?parrain=${code}`
+    const link = `${config.webUrl}/inscription?parrain=${code}`
     return page(req, reply, 'Parrainage', html`<section class="card"><p>Quand une personne inscrite avec votre lien paie son premier abonnement, vous recevez <b>${plural(days, 'jour')}</b> d’abonnement.</p>
       <pre class="cmd"><code>${link}</code></pre><div class="btns"><button type="button" class="btn quiet" data-copy=".cmd code">Copier le lien</button><a class="btn" target="_blank" rel="noopener" href="${whatsapp(`Je gère mes tickets Wi-Fi avec ${config.appName}. Pour essayer : ${link}`)}">Partager sur WhatsApp</a></div></section>
       ${list.length ? html`<section class="card"><h2>Vos filleuls</h2><ul class="rows">${list.map((o) => html`<li><div><b>${o.name}</b><small>Inscription le ${day(o.created_at, req.org.timezone)}</small></div><span>${o.referral_paid ? 'Jours reçus' : 'Pas encore abonné'}</span></li>`)}</ul></section>` : ''}`)

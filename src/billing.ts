@@ -46,7 +46,7 @@ export async function startBill(org: Row, routers: number, months: number): Prom
   try {
     return await provider.start(account(p), {
       id: b.id, amount: b.amount, currency: b.currency, decimals: org.decimals, countryIso3: countries[org.country]!.iso3,
-      label: `Abonnement ${config.appName}`, returnUrl: `${config.publicUrl}/app/abonnement/${b.id}`,
+      label: `Abonnement ${config.appName}`, returnUrl: `${config.webUrl}/app/abonnement/${b.id}`,
     })
   } catch (e) {
     await run(pool, `update bills set status = 'failed', detail = $2 where id = $1`, b.id, String((e as Error).message).slice(0, 300))
@@ -101,7 +101,7 @@ export async function remind(db: Db): Promise<number> {
     const key = `${o.paid_until}:${step}`
     if (o.reminded === key) continue
     await run(db, 'update orgs set reminded = $2 where id = $1', o.id, key)
-    const link = `${config.publicUrl}/app/abonnement`
+    const link = `${config.webUrl}/app/abonnement`
     const text = o.left_d < 0
       ? `🔔 Votre abonnement est terminé depuis le ${day(o.paid_until, 'UTC')}. Vos tickets déjà créés fonctionnent toujours, mais la création de tickets et la vente en ligne sont arrêtées. Renouveler : ${link}`
       : `🔔 Votre abonnement se termine ${o.left_d === 0 ? 'ce soir' : o.left_d === 1 ? 'demain soir' : `dans ${o.left_d} jours`}. Renouvelez-le pour continuer à créer des tickets et à vendre en ligne : ${link}`

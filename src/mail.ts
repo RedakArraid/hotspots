@@ -9,5 +9,5 @@ export const mailReady = !!transport
 
 export async function sendMail(to: string, subject: string, text: string): Promise<void> {
   if (!transport) throw new Error('SMTP_URL n’est pas réglé')
-  await transport.sendMail({ to, subject, text: `${text}\n\n${config.appName}\n${config.publicUrl}` })
+  await transport.sendMail({ to, subject, text: `${text}\n\n${config.appName}\n${config.webUrl}` })
 }
