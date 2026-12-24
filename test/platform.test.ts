@@ -469,6 +469,39 @@ test('pages publiques et démonstration en lecture seule', async () => {
   assert.equal((await one(pool, 'select count(*) n from orgs where demo'))!.n, 1)
 })
 
+test('page de connexion : éditeur, aperçu, versions', async () => {
+  const look = { title: 'Chez Awa', notice: 'Promo $(mac)', bg: '#101010', button: '#ffffff', plans: '1', logo: '' }
+  assert.equal((await awa.go('/app/page-connexion', { ...look, bg: 'red;}' })).status, 400)
+  assert.equal((await awa.go('/app/page-connexion', { ...look, logo: 'data:image/svg+xml;base64,AAAA' })).status, 400)
+  assert.match((await awa.go('/app/page-connexion/apercu', look)).text, /Chez Awa.*Journée/s)
+  const pages = router.pages
+  await awa.go('/app/page-connexion', look)
+  await router.sync()
+  assert.equal(router.pages, pages + 1)
+  const get = async () => (await fetch(`${url}/agent/login.html`, { headers: { 'x-router-token': router.token } })).text()
+  assert.ok((await get()).includes('background:#101010') && (await get()).includes('Promo &#36;(mac)'))
+  await awa.go('/app/page-connexion', { ...look, title: 'Deux' })
+  const old = (await one(pool, 'select min(id) id from page_versions'))!.id
+  await awa.go(`/app/page-connexion/versions/${old}`, {})
+  assert.match(await get(), /<title>Chez Awa/)
+})
+
+test('alertes, diagnostic, actions groupées, nouvel appareil, journal filtré', async () => {
+  await new Browser().go('/connexion', { email: 'awa@exemple.ci', password: 'motdepasse-solide', code: '' })
+  assert.match((await awa.go('/app')).text, /class="count"/)
+  assert.match((await awa.go('/app/alertes')).text, /nouvel appareil/)
+  assert.doesNotMatch((await awa.go('/app')).text, /class="count"/)
+  assert.match((await awa.go(`/app/routeurs/${routerId}/diagnostic`)).text, /Le routeur répond/)
+  const before = router.reboots
+  await awa.go('/app/routeurs/groupe', { ids: [String(routerId)], op: 'R' })
+  await router.sync()
+  assert.equal(router.reboots, before + 1)
+  router.uptime = 5000
+  assert.match((await awa.go('/app/journal?q=redémarrage')).text, /Redémarrage demandé/)
+  assert.doesNotMatch((await awa.go('/app/journal?q=redémarrage')).text, /Compte créé/)
+  assert.equal((await awa.go('/app/guides')).status, 200)
+})
+
 test('cloisonnement entre comptes', async () => {
   const other = await signup('benin@exemple.bj', 'BJ', 'Zone Bénin')
   const batch = (await one(pool, 'select min(id) id from batches'))!.id
@@ -524,6 +557,35 @@ test('toutes les pages s’affichent, et l’export est lisible', async () => {
   await awa.go('/app/ventes/depenses', { [`cost${routerId}`]: '30000' })
   assert.equal((await one(pool, 'select monthly_cost c from routers where id = $1', routerId))!.c, 30000)
   assert.equal(app.server.listening, true)
+})
+
+test('dépannage : l’équipe n’ouvre un compte qu’avec accord, et le parrainage donne des jours', async () => {
+  const { hashPassword } = await import('../src/crypto.ts')
+  await run(pool, `insert into users (email, name, pass_hash, is_super) values ('depanne@exemple.ci', 'Technique', $1, true)`, await hashPassword('motdepasse-equipe'))
+  const team = new Browser()
+  await team.go('/connexion', { email: 'depanne@exemple.ci', password: 'motdepasse-equipe', code: '' })
+  const org = (await one(pool, `select org_id id from users where email = 'awa@exemple.ci'`))!.id
+  assert.equal((await team.go(`/equipe/comptes/${org}/ouvrir`, {})).status, 403)
+  await awa.go('/app/aide/acces', { on: '1' })
+  assert.equal((await team.go(`/equipe/comptes/${org}/ouvrir`, {})).url, '/app')
+  assert.equal((await team.go('/app/en-ligne')).status, 403, 'la clé de paiement reste fermée')
+  await awa.go('/app/aide/acces', { on: '0' })
+  assert.equal((await team.go('/app/tickets')).url, '/equipe')
+
+  await run(pool, 'update platform set referral_days = 15')
+  await run(pool, 'update orgs set paid_until = current_date + 5 where id = $1', org)
+  const code = /parrain=([\w-]+)/.exec((await awa.go('/app/parrainage')).text)![1]!
+  await new Browser().go('/inscription', { org: 'Filleul', country: 'CI', name: 'F', email: 'filleul@exemple.ci', password: 'motdepasse-solide', terms: '1', parrain: code })
+  const child = (await one(pool, `select * from orgs where name = 'Filleul'`))!
+  assert.equal(child.referred_by, org)
+  const { refreshBill } = await import('../src/billing.ts')
+  await run(pool, `update platform set pay_provider = 'pawapay', pay_live = false, pay_token_enc = (select pay_token_enc from pay_accounts where provider = 'pawapay')`)
+  const bill = (await one(pool, `insert into bills (org_id, routers, months, provider, live, amount, currency) values ($1, 1, 1, 'pawapay', false, 4000, 'XOF') returning id`, child.id))!.id
+  pawa.deposits.set(bill, { depositId: bill, status: 'COMPLETED', amount: '4000', currency: 'XOF' })
+  assert.equal((await refreshBill(bill))!.status, 'paid')
+  assert.equal((await one(pool, 'select paid_until - current_date d from orgs where id = $1', org))!.d, 20)
+  await run(pool, 'update orgs set paid_until = case when id = $1 then current_date - 1 end, referred_by = null', org)
+  await run(pool, 'update platform set referral_days = 0, pay_provider = null, pay_token_enc = null')
 })
 
 test('aide : demande, réponse de l’équipe', async () => {

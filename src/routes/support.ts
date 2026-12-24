@@ -22,10 +22,20 @@ export default async function (app: FastifyInstance) {
 
   app.get('/app/aide', async (req, reply) => {
     const list = await many(pool, 'select s.*, u.name agent from support_requests s left join users u on u.id = s.assigned_to where s.org_id = $1 order by s.updated_at desc limit 50', req.org.id)
-    return page(req, reply, 'Aide', html`
+    const allowed = req.org.support_until > new Date()
+    return page(req, reply, 'Aide', html`<p>Cherchez d’abord dans les <a href="/app/guides">guides</a> : première installation, MikhMon, ticket qui ne marche pas, coupures.</p>
       ${list.length ? html`<section class="card"><h2>Vos demandes</h2><ul class="rows">${list.map((s) => html`<li><div><a href="/app/aide/${s.id}"><b>${s.subject}</b></a><small>${s.agent ? `Suivie par ${s.agent}` : 'Pas encore attribuée'} · ${when(s.updated_at, req.org.timezone)}</small></div>${STATUS[s.status]}</li>`)}</ul></section>` : ''}
       <form method="post" class="form card"><h2>Écrire à l’équipe</h2>${field('Sujet', html`<input name="subject" required maxlength="100">`)}${field('Message', html`<textarea name="body" rows="6" required maxlength="4000"></textarea>`)}<button class="btn">Envoyer</button></form>
+      ${req.user.role === 'owner' ? html`<section class="card"><h2>Laisser l’équipe ouvrir votre compte ${allowed ? badge('ok', `Jusqu’au ${when(req.org.support_until, req.org.timezone)}`) : badge('off', 'Fermé')}</h2><p>Utile pour un dépannage. L’équipe voit et modifie vos tickets et vos routeurs, mais ni votre clé de paiement, ni vos accès. Tout est noté dans votre journal.</p>
+        <form method="post" action="/app/aide/acces"><input type="hidden" name="on" value="${allowed ? 0 : 1}"><button class="btn quiet">${allowed ? 'Retirer l’autorisation' : 'Autoriser pendant 24 heures'}</button></form></section>` : ''}
       ${config.supportContact ? html`<p>Urgence : ${config.supportContact}</p>` : ''}`)
+  })
+  app.post('/app/aide/acces', async (req, reply) => {
+    const on = body(req).on === '1'
+    await run(pool, `update orgs set support_until = case when $2 then now() + interval '24 hours' end where id = $1`, req.org.id, on)
+    await log(pool, req.org.id, req.user.email, on ? 'Équipe autorisée à ouvrir ce compte pendant 24 heures.' : 'Autorisation de l’équipe retirée.')
+    flash(reply, on ? 'L’équipe peut ouvrir votre compte pendant 24 heures.' : 'L’équipe n’a plus accès à votre compte.')
+    return reply.redirect('/app/aide')
   })
   app.post('/app/aide', async (req, reply) => {
     const b = body(req)
@@ -75,10 +85,18 @@ export async function team(app: FastifyInstance) {
     const o = await getOrg(req)
     const [users, routers] = await Promise.all([many(pool, 'select * from users where org_id = $1 order by id', o.id), many(pool, 'select * from routers where org_id = $1 and deleted_at is null order by name', o.id)])
     return page(req, reply, o.name, html`
+      ${o.support_until > new Date() ? html`<section class="card"><h2>Dépannage</h2><p>Autorisé par le gérant jusqu’au ${when(o.support_until, o.timezone)}.</p><form method="post" action="/equipe/comptes/${o.id}/ouvrir"><button class="btn">Ouvrir ce compte</button></form></section>` : html`<p class="muted">Pour ouvrir ce compte, demandez au gérant de vous y autoriser depuis sa page Aide.</p>`}
       <form method="post" class="form card"><h2>Abonnement</h2>${field('Payé jusqu’au', html`<input type="date" name="until" value="${o.paid_until ?? ''}">`, 'Vide : sans limite. Après cette date, les tickets existants marchent mais le gérant ne peut plus en créer.')}
         ${field('Routeurs autorisés', html`<input type="number" name="max" min="1" max="1000" value="${o.max_routers}">`)}<label class="check"><input type="checkbox" name="suspended" value="1" ${o.suspended ? raw('checked') : ''}><span>Suspendre ce compte</span></label><button class="btn">Enregistrer</button></form>
       <section class="card"><h2>Utilisateurs</h2><ul class="rows">${users.map((u) => html`<li><div><b>${u.name}</b><small>${u.email}${u.totp_enabled ? ' · double vérification' : ''}</small></div><form method="post" action="/equipe/utilisateurs/${u.id}/lien"><button class="btn quiet">Lien de nouveau mot de passe</button></form></li>`)}</ul></section>
       <section class="card"><h2>${plural(routers.length, 'routeur')}</h2><ul class="rows">${routers.map((r) => html`<li><div><b>${r.name}</b><small>${[r.board, r.version].filter(Boolean).join(' · ')}</small></div><small>${r.last_seen ? `Vu il y a ${roughly((Date.now() - r.last_seen) / 1000)}` : 'Jamais relié'}</small></li>`)}</ul></section>`)
+  })
+  app.post('/equipe/comptes/:id/ouvrir', async (req, reply) => {
+    const o = await getOrg(req)
+    if (!(o.support_until > new Date())) throw new UserError('Le gérant n’a pas donné son accord, ou il a expiré.', 403)
+    await run(pool, 'update sessions set org_id = $2 where token_hash = $1', sha256(req.cookies.wz_session!), o.id)
+    await log(pool, o.id, `Équipe, ${req.user.email}`, 'Compte ouvert par l’équipe pour un dépannage.')
+    return reply.redirect('/app')
   })
   app.post('/equipe/comptes/:id', async (req, reply) => {
     const o = await getOrg(req)

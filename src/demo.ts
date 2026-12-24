@@ -48,6 +48,12 @@ export async function demoUser(): Promise<Row> {
         values ($1, $2, $3, $4, 5000, 2592000, 'active', now() - interval '28 days' + make_interval(days => $5), now() + interval '2 days' + make_interval(days => $5), now()) returning id`, org.id, routers[i % 2]!.id, plans[4]!.id, `client-${i + 1}`, i * 6))!
       await run(db, 'insert into customers (org_id, ticket_id, name) values ($1, $2, $3)', org.id, t.id, name)
     }
+    for (const [hours, text] of [[50, '⚠️ « Résidence étudiante » est hors ligne depuis 5 minutes.'], [26, '✅ « Maquis de la gare » est de nouveau en ligne après 12 min.'], [3, '💰 Vente en ligne : Journée, 300 F.']] as const) {
+      await run(db, 'insert into notices (org_id, text, at) values ($1, $2, now() - make_interval(hours => $3))', org.id, text, hours)
+    }
+    for (const [hours, author, what] of [[70, 'visiteur', 'Forfait « Journée » modifié.'], [30, 'visiteur', '100 tickets « 1 heure » créés.'], [5, 'Kiosque A', 'Versement de 15 000 F noté.']] as const) {
+      await run(db, 'insert into audit (org_id, author, what, at) values ($1, $2, $3, now() - make_interval(hours => $4))', org.id, author, what, hours)
+    }
     await tick(db, org.id)
     return user
   })

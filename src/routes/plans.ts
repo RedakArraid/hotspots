@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { log } from '../audit.ts'
 import { requireOrg } from '../auth.ts'
-import { many, one, pool, run, tx, type Row } from '../db.ts'
+import { many, one, pool, run, tx, type Db, type Row } from '../db.ts'
 import { UserError } from '../errors.ts'
 import { duration, FOREVER, money, plural, speed } from '../format.ts'
 import { html, raw } from '../html.ts'
@@ -49,6 +49,9 @@ function read(req: FastifyRequest) {
   ] as const
 }
 
+/** Les prix peuvent être affichés sur la page de connexion. */
+const refreshPages = async (db: Db, org: Row) => { if (org.page.plans) await pushAll(db, org.id, 'L|') }
+
 const get = async (req: FastifyRequest) => found(await one(pool, 'select * from plans where id = $1 and org_id = $2 and archived_at is null', id((req.params as any).id), req.org.id))
 
 export default async function (app: FastifyInstance) {
@@ -72,6 +75,7 @@ export default async function (app: FastifyInstance) {
       const p = (await one(db, `insert into plans (org_id, name, price, duration_s, up_kbps, down_kbps, devices, quota_mb, online, lock_device)
         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) returning *`, req.org.id, ...v))!
       await pushAll(db, req.org.id, planLine(p))
+      await refreshPages(db, req.org)
       await log(db, req.org.id, req.user.email, `Forfait « ${p.name} » créé à ${money(p.price, req.org as any)}.`)
     })
     flash(reply, `Forfait « ${v[0]} » créé.`)
@@ -91,6 +95,7 @@ export default async function (app: FastifyInstance) {
       const p = (await one(db, `update plans set name = $2, price = $3, duration_s = $4, up_kbps = $5, down_kbps = $6, devices = $7, quota_mb = $8, online = $9, lock_device = $10
         where id = $1 returning *`, old.id, ...v))!
       if (planLine(p) !== planLine(old)) await pushAll(db, req.org.id, planLine(p))
+      await refreshPages(db, req.org)
       await log(db, req.org.id, req.user.email, `Forfait « ${old.name} » modifié${p.price !== old.price ? ` : ${money(old.price, req.org as any)} devient ${money(p.price, req.org as any)}` : ''}.`)
     })
     flash(reply, 'Forfait modifié. La vitesse et le nombre d’appareils changent aussi pour les tickets déjà créés.')
@@ -100,6 +105,7 @@ export default async function (app: FastifyInstance) {
     await tx(async (db) => {
       const p = found(await one(db, 'update plans set archived_at = null where id = $1 and org_id = $2 and archived_at is not null returning *', id((req.params as any).id), req.org.id))
       await pushAll(db, req.org.id, planLine(p))
+      await refreshPages(db, req.org)
       await log(db, req.org.id, req.user.email, `Forfait « ${p.name} » remis en vente.`)
     })
     flash(reply, 'Le forfait est de nouveau en vente.')
@@ -108,6 +114,7 @@ export default async function (app: FastifyInstance) {
   app.post('/app/forfaits/:id/archiver', async (req, reply) => {
     const p = await get(req)
     await run(pool, 'update plans set archived_at = now() where id = $1', p.id)
+    await refreshPages(pool, req.org)
     await log(pool, req.org.id, req.user.email, `Forfait « ${p.name} » retiré.`)
     flash(reply, `Forfait « ${p.name} » retiré.`)
     return reply.redirect('/app/forfaits')

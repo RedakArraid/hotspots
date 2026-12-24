@@ -44,6 +44,7 @@ export default async function (app: FastifyInstance) {
       <section class="card"><h2>Alertes de l’équipe ${p.telegram_chat_id ? badge('ok', 'Telegram relié') : ''} ${mailReady ? badge('ok', 'E-mail actif') : badge('off', 'E-mail non réglé')}</h2>
         <p>Demandes d’aide, nouveaux comptes et abonnements payés.${mailReady ? '' : ' Pour les e-mails, réglez SMTP_URL et MAIL_FROM dans .env.'}</p>
         ${p.telegram_chat_id ? html`<form method="post" action="/equipe/plateforme/telegram/arreter"><button class="btn quiet">Arrêter sur Telegram</button></form>` : bot ? html`<a class="btn" href="https://t.me/${bot}?start=${code}">Relier Telegram</a>` : html`<p class="muted">Telegram n’est pas réglé (TELEGRAM_BOT_TOKEN).</p>`}</section>
+      <form method="post" action="/equipe/plateforme/parrainage" class="form card"><h2>Parrainage</h2>${field('Jours offerts au parrain', html`<input name="days" type="number" min="0" max="365" value="${p.referral_days}" required>`, 'Quand un filleul paie son premier abonnement. 0 : parrainage fermé.')}<button class="btn quiet">Enregistrer</button></form>
       <section class="card"><h2>Démonstration publique ${p.demo ? badge('ok', 'Ouverte') : badge('off', 'Fermée')}</h2><p>Un compte fictif en lecture seule, ouvert à tous depuis <a href="/">la page d’accueil</a>.</p>
         <form method="post" action="/equipe/plateforme/demo"><input type="hidden" name="on" value="${p.demo ? 0 : 1}"><button class="btn quiet">${p.demo ? 'Fermer la démo' : 'Ouvrir la démo'}</button></form></section>
       <form method="post" action="/equipe/plateforme/societe" class="form card"><h2>Informations légales</h2><p>Elles remplissent les <a href="/mentions-legales">mentions légales</a>, les <a href="/conditions">conditions</a> et la page <a href="/confidentialite">confidentialité</a>. Ce qui manque y apparaît en surbrillance.</p>
@@ -89,6 +90,10 @@ export default async function (app: FastifyInstance) {
     const b = body(req)
     await run(pool, 'update platform set company = $1', JSON.stringify(Object.fromEntries(COMPANY.map(([k, label]) => [k, text(b, k, label, 250, false)]))))
     return done(reply, 'Informations enregistrées.')
+  })
+  app.post('/equipe/plateforme/parrainage', async (req, reply) => {
+    await run(pool, 'update platform set referral_days = $1', integer(body(req), 'days', 'Jours offerts', 0, 365))
+    return done(reply, 'Parrainage enregistré.')
   })
   app.post('/equipe/plateforme/demo', async (req, reply) => {
     const on = body(req).on === '1'

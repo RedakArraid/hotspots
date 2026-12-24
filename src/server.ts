@@ -14,10 +14,12 @@ import associates from './routes/associates.ts'
 import auth from './routes/auth.ts'
 import billing from './routes/billing.ts'
 import connected from './routes/connected.ts'
+import comfort from './routes/comfort.ts'
 import customers from './routes/customers.ts'
 import dashboard from './routes/dashboard.ts'
 import importer from './routes/import.ts'
 import legal from './routes/legal.ts'
+import loginEditor from './routes/login-editor.ts'
 import plans from './routes/plans.ts'
 import platform from './routes/platform.ts'
 import portal from './routes/portal.ts'
@@ -52,10 +54,11 @@ export async function build(): Promise<FastifyInstance> {
     }
   })
   app.addHook('onSend', async (req, reply) => {
-    reply.header('x-content-type-options', 'nosniff').header('referrer-policy', 'same-origin').header('x-frame-options', 'DENY')
+    const frame = req.url.startsWith('/app/page-connexion/apercu')
+    reply.header('x-content-type-options', 'nosniff').header('referrer-policy', 'same-origin').header('x-frame-options', frame ? 'SAMEORIGIN' : 'DENY')
     const type = String(reply.getHeader('content-type') ?? '')
     if (type.startsWith('text/html') && !req.url.startsWith('/agent/')) {
-      reply.header('content-security-policy', "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'")
+      reply.header('content-security-policy', `default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors ${frame ? "'self'" : "'none'"}; base-uri 'none'`)
     }
   })
   const failure = (status: number, message: string) => shell('Un problème est survenu', html`<main id="main" class="portal"><h1>${status === 404 ? 'Introuvable' : status < 500 ? 'Vérifiez votre demande' : 'Un problème est survenu'}</h1><p>${message}</p><p><a class="btn" href="/" data-back>Revenir en arrière</a></p></main>`, 'client')
@@ -67,7 +70,7 @@ export async function build(): Promise<FastifyInstance> {
   })
   app.setNotFoundHandler((_req, reply) => reply.code(404).type('text/html').send(failure(404, 'Cette page n’existe pas.')))
 
-  for (const routes of [agent, auth, portal, dashboard, routers, plans, tickets, vendors, sales, settings, support, team, teamSecurity, billing, platform, legal, vendorApp, importer, associates, site, customers, connected, reports]) await app.register(routes)
+  for (const routes of [agent, auth, portal, dashboard, routers, plans, tickets, vendors, sales, settings, support, team, teamSecurity, billing, platform, legal, vendorApp, importer, associates, site, customers, connected, reports, comfort, loginEditor]) await app.register(routes)
   return app
 }
 

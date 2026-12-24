@@ -189,9 +189,20 @@ export default async function (app: FastifyInstance) {
   })
 
   app.get('/app/journal', async (req: FastifyRequest, reply) => {
-    const pageNo = Math.max(1, Number(query(req).page) || 1)
-    const list = await many(pool, 'select * from audit where org_id = $1 order by id desc limit 51 offset $2', req.org.id, (pageNo - 1) * 50)
+    const q = query(req)
+    const pageNo = Math.max(1, Number(q.page) || 1)
+    const search = (q.q ?? '').trim().slice(0, 60)
+    const date = (d?: string) => (/^\d{4}-\d{2}-\d{2}$/.test(d ?? '') && !Number.isNaN(Date.parse(d!)) ? d! : null)
+    const [list, authors] = await Promise.all([
+      many(pool, `select * from audit where org_id = $1 and ($3 = '' or what ilike '%' || $3 || '%') and ($4 = '' or author = $4)
+        and ($5::date is null or (at at time zone $7)::date >= $5::date) and ($6::date is null or (at at time zone $7)::date <= $6::date) order by id desc limit 51 offset $2`,
+      req.org.id, (pageNo - 1) * 50, search.replace(/[%_\\]/g, '\\$&'), q.auteur ?? '', date(q.du), date(q.au), req.org.timezone),
+      many(pool, 'select distinct author from audit where org_id = $1 order by author limit 100', req.org.id),
+    ])
+    const params = new URLSearchParams(Object.entries(q).filter(([, v]) => v) as [string, string][])
     return page(req, reply, 'Journal', html`<p>Tout ce qui a été fait sur votre compte. Rien ne peut y être modifié ni effacé.</p>
-      <section class="card"><ul class="rows">${list.slice(0, 50).map((a) => html`<li><div>${a.what}<small>${a.author}</small></div><small>${when(a.at, req.org.timezone)}</small></li>`)}</ul></section>${pager(new URLSearchParams(), pageNo, list.length > 50)}`)
+      <form class="filters" method="get"><input name="q" type="search" value="${search}" placeholder="Chercher un mot" aria-label="Chercher un mot"><select name="auteur" aria-label="Auteur">${options([['', 'Tout le monde'], ...authors.map((a) => [a.author, a.author] as [string, string])], q.auteur)}</select>
+        <label>Du <input type="date" name="du" value="${date(q.du) ?? ''}"></label><label>au <input type="date" name="au" value="${date(q.au) ?? ''}"></label><button class="btn quiet">Filtrer</button></form>
+      ${list.length ? html`<section class="card"><ul class="rows">${list.slice(0, 50).map((a) => html`<li><div>${a.what}<small>${a.author}</small></div><small>${when(a.at, req.org.timezone)}</small></li>`)}</ul></section>` : html`<p>Rien ne correspond.</p>`}${pager(params, pageNo, list.length > 50)}`)
   })
 }

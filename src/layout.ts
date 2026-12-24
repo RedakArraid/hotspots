@@ -36,6 +36,8 @@ const ICON: Record<string, string> = {
   heart: 'M12 20s-7.500-4.600-7.500-10A4.200 4.200 0 0 1 12 7.400 4.200 4.200 0 0 1 19.500 10c0 5.400-7.500 10-7.500 10z',
   live: 'M12 13a1 1 0 1 0 0-2 1 1 0 0 0 0 2zM8.500 15.500a5 5 0 0 1 0-7m7 0a5 5 0 0 1 0 7M5.600 18.400a9 9 0 0 1 0-12.800m12.800 0a9 9 0 0 1 0 12.800',
   team: 'M9 11a3.500 3.500 0 1 0 0-7 3.500 3.500 0 0 0 0 7zM2.500 20c0-3.600 2.900-6 6.500-6s6.500 2.400 6.500 6M16 4.500a3.500 3.500 0 0 1 0 6.500M18 14.500c2.200.8 3.500 2.800 3.500 5.500',
+  bell: 'M6 16v-5a6 6 0 0 1 12 0v5l1.500 2h-15zM10 21h4',
+  page: 'M7 3h10v18H7zM10 8h4M9.500 12h5v3h-5z',
   menu: 'M4 7h16M4 12h16M4 17h16',
 }
 export const icon = (name: string) =>
@@ -50,8 +52,10 @@ const NAV: [string, string, string][] = [
   ['/app/ventes', 'Ventes', 'sales'],
   ['/app/routeurs', 'Routeurs', 'router'],
   ['/app/forfaits', 'Forfaits', 'plan'],
+  ['/app/page-connexion', 'Page de connexion', 'page'],
   ['/app/en-ligne', 'Vente en ligne', 'online'],
   ['/app/associes', 'Associés', 'team'],
+  ['/app/alertes', 'Alertes', 'bell'],
   ['/app/journal', 'Journal', 'log'],
   ['/app/abonnement', 'Abonnement', 'bill'],
   ['/app/aide', 'Aide', 'help'],
@@ -67,7 +71,7 @@ export function page(req: FastifyRequest, reply: FastifyReply, title: string, co
   const path = req.url.split('?')[0]!
   const current = nav.filter(([href]) => path === href || path.startsWith(`${href}/`)).sort((a, b) => b[0].length - a[0].length)[0]?.[0]
   const link = ([href, label, ic]: (typeof NAV)[number]) =>
-    html`<a href="${href}" ${href === current ? raw('aria-current="page"') : ''}>${icon(ic)}<span>${label}</span></a>`
+    html`<a href="${href}" ${href === current ? raw('aria-current="page"') : ''}>${icon(ic)}<span>${label}</span>${href === '/app/alertes' && req.unseen ? html`<b class="count">${req.unseen > 99 ? '99+' : req.unseen}</b>` : ''}</a>`
   const org: Row | undefined = req.org
   reply.type('text/html; charset=utf-8').header('cache-control', 'no-store')
   return shell(title, html`
@@ -85,6 +89,7 @@ export function page(req: FastifyRequest, reply: FastifyReply, title: string, co
   <button type="button" data-menu aria-expanded="false">${icon('menu')}<span>Menu</span></button>
 </nav>
 <main id="main">
+  ${org && req.user.is_super ? html`<p class="note wait">Vous êtes dans le compte de ${org.name}, avec son accord. Chaque action est notée dans son journal. <a href="/equipe">Revenir à l’équipe</a></p>` : ''}
   ${org?.demo ? html`<p class="note wait">Démonstration : routeurs, clients et ventes sont inventés, et rien n’est enregistré. <a href="/inscription">Créer mon compte</a></p>` : ''}
   ${org?.suspended ? html`<p class="note bad">Ce compte est suspendu. Les tickets déjà vendus fonctionnent, mais vous ne pouvez pas en créer.</p>` : ''}
   ${org?.unpaid && !org.suspended ? html`<p class="note bad">Votre abonnement est terminé. Les tickets déjà créés fonctionnent. La vente en ligne est arrêtée. <a href="/app/abonnement">Renouveler</a></p>` : ''}

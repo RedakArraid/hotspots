@@ -7,7 +7,7 @@ import { many, one, pool, run, tx, type Row } from '../db.ts'
 import { UserError } from '../errors.ts'
 import { duration, plural, roughly, volume, when } from '../format.ts'
 import { html, raw } from '../html.ts'
-import { body, found, id, mac, query, text } from '../input.ts'
+import { body, found, id, ids, mac, query, text } from '../input.ts'
 import { badge, empty, field, flash, options, page } from '../layout.ts'
 import { giveBack } from '../credit.ts'
 import { AGENT_VERSION, push, pushAll } from '../ops.ts'
@@ -51,8 +51,24 @@ export default async function (app: FastifyInstance) {
     const add = html`<a class="btn" href="/app/routeurs/nouveau">Ajouter un routeur</a>`
     return page(req, reply, 'Routeurs', list.length ? html`<section class="card"><ul class="rows">${list.map((r) => html`<li>
       <div><a href="/app/routeurs/${r.id}"><b>${r.name}</b></a><small>${[r.place, r.board, r.state === 'online' && plural(r.active_count, 'client connecté', 'clients connectés')].filter(Boolean).join(' · ')}</small></div>${stateBadge(r)}</li>`)}</ul></section>
-      <p><a href="/app/routeurs/appareils">Appareils bloqués ou toujours autorisés</a></p>`
+      ${req.scope ? '' : html`<p><a href="/app/routeurs/appareils">Appareils bloqués ou toujours autorisés</a></p>`}
+      ${list.length > 1 && !req.scope ? html`<details class="card"><summary>Agir sur plusieurs routeurs</summary><form method="post" action="/app/routeurs/groupe" class="form" data-confirm="Envoyer cet ordre aux routeurs cochés ?"><div class="checks wide">${list.filter((r) => r.state !== 'pending').map((r) => html`<label class="check"><input type="checkbox" name="ids" value="${r.id}" checked><span>${r.name}</span></label>`)}</div>
+        ${field('Ordre', html`<select name="op">${options([['L', 'Renvoyer les pages de connexion'], ['R', 'Redémarrer'], ['V', 'Mettre à jour RouterOS']])}</select>`, 'Un redémarrage ou une mise à jour coupe les clients quelques minutes. Un routeur hors ligne est laissé de côté.')}<button class="btn quiet">Envoyer</button></form></details>` : ''}`
       : empty('Aucun routeur', 'Ajoutez votre premier routeur MikroTik. Il suffit de coller une ligne dans WinBox.', add), list.length ? add : undefined)
+  })
+
+  app.post('/app/routeurs/groupe', async (req, reply) => {
+    const b = body(req)
+    const op = String(b.op)
+    const what: Record<string, string> = { L: 'Pages de connexion renvoyées', R: 'Redémarrage demandé', V: 'Mise à jour de RouterOS demandée' }
+    if (!Object.hasOwn(what, op)) throw new UserError('Choisissez un ordre.')
+    const list = await many(pool, `select id, name, state, agent from routers where org_id = $1 and id = any($2::bigint[]) and deleted_at is null and state <> 'pending'`, req.org.id, ids(b.ids))
+    const ready = list.filter((r) => op === 'L' || (r.state === 'online' && (op !== 'V' || r.agent >= 2)))
+    if (!ready.length) throw new UserError('Aucun des routeurs cochés ne peut recevoir cet ordre maintenant.')
+    for (const r of ready) await push(pool, r.id, `${op}|`)
+    await log(pool, req.org.id, req.user.email, `${what[op]} : ${ready.map((r) => r.name).join(', ')}.`)
+    flash(reply, `Ordre envoyé à ${plural(ready.length, 'routeur')}${ready.length < list.length ? `, ${list.length - ready.length} laissé(s) de côté` : ''}.`)
+    return reply.redirect('/app/routeurs')
   })
 
   app.get('/app/routeurs/nouveau', async (req, reply) => page(req, reply, 'Ajouter un routeur', form(req.org)))
@@ -152,10 +168,11 @@ export default async function (app: FastifyInstance) {
   app.get('/app/routeurs/:id', async (req, reply) => {
     const r = await get(req)
     if (r.state === 'pending') return reply.redirect(`/app/routeurs/${r.id}/relier`)
-    const [events, ops, failed] = await Promise.all([
+    const [events, ops, failed, lost] = await Promise.all([
       many(pool, 'select * from router_events where router_id = $1 order by at desc limit 12', r.id),
       one(pool, 'select count(*) n from router_ops where router_id = $1 and acked_at is null', r.id),
       many(pool, `select line, acked_at from router_ops where router_id = $1 and failed and acked_at > now() - interval '1 day' order by id desc limit 5`, r.id),
+      one(pool, `select count(*) n, coalesce(sum(gap_s), 0)::bigint s from router_events where router_id = $1 and kind = 'online' and gap_s > 0 and at > now() - interval '30 days'`, r.id),
     ])
     const act = (path: string, label: string, cls = 'quiet', confirm = '') => html`<form method="post" action="/app/routeurs/${r.id}/${path}" ${confirm ? html`data-confirm="${confirm}"` : ''}><button class="btn ${cls}">${label}</button></form>`
     return page(req, reply, r.name, html`
@@ -175,17 +192,56 @@ export default async function (app: FastifyInstance) {
           <td class="acts"><form method="post" action="/app/routeurs/${r.id}/deconnecter"><input type="hidden" name="code" value="${a.code}"><button class="linkish">Déconnecter</button></form>
           ${a.mac ? html`<form method="post" action="/app/routeurs/appareils" data-confirm="Bloquer ${a.mac} sur tous vos routeurs ?"><input type="hidden" name="mac" value="${a.mac}"><input type="hidden" name="note" value="Bloqué depuis ${r.name}, ticket ${a.code}"><button class="linkish bad">Bloquer</button></form>` : ''}</td></tr>`)}</tbody></table></div>
           ${r.active_count > r.active_list.length ? html`<p class="muted">Seuls les ${r.active_list.length} premiers sont affichés.</p>` : ''}` : html`<p class="muted">Personne n’est connecté en ce moment.</p>`}</section>
-      <section class="card"><h2>Coupures et redémarrages</h2>${events.length ? html`<ul class="rows">${events.map((e) => html`<li><span>${e.kind === 'offline' ? 'Hors ligne' : e.kind === 'restart' ? 'Redémarrage' : 'En ligne'}${e.kind === 'online' && e.gap_s ? ` après ${roughly(e.gap_s)}` : ''}${e.credited ? html`<small> · temps rendu à ${plural(e.credited, 'client')}</small>` : ''}</span><div class="btns">${e.kind === 'online' && e.gap_s >= 60 && e.credited === null && Date.now() - e.at < 3 * 86400000 ? html`<form method="post" action="/app/routeurs/${r.id}/rendre" data-confirm="Prolonger de ${roughly(e.gap_s)} au plus les tickets en cours pendant cette coupure ?"><input type="hidden" name="event" value="${e.id}"><button class="linkish">Rendre le temps</button></form>` : ''}<small>${when(e.at, r.timezone)}</small></div></li>`)}</ul>` : ''}</section>
+      <section class="card"><h2>Coupures et redémarrages</h2>${lost!.n ? html`<p>30 derniers jours : ${plural(lost!.n, 'coupure')}, ${roughly(lost!.s)} au total.</p>` : ''}${events.length ? html`<ul class="rows">${events.map((e) => html`<li><span>${e.kind === 'offline' ? 'Hors ligne' : e.kind === 'restart' ? 'Redémarrage' : 'En ligne'}${e.kind === 'online' && e.gap_s ? ` après ${roughly(e.gap_s)}` : ''}${e.credited ? html`<small> · temps rendu à ${plural(e.credited, 'client')}</small>` : ''}</span><div class="btns">${e.kind === 'online' && e.gap_s >= 60 && e.credited === null && Date.now() - e.at < 3 * 86400000 ? html`<form method="post" action="/app/routeurs/${r.id}/rendre" data-confirm="Prolonger de ${roughly(e.gap_s)} au plus les tickets en cours pendant cette coupure ?"><input type="hidden" name="event" value="${e.id}"><button class="linkish">Rendre le temps</button></form>` : ''}<small>${when(e.at, r.timezone)}</small></div></li>`)}</ul>` : ''}</section>
       </div>
       <section class="card"><h2>Actions</h2><div class="btns">
         <a class="btn quiet" href="/p/${r.slug}">Voir la page client</a>
         <a class="btn quiet" href="/app/routeurs/${r.id}/modifier">Modifier</a>
         ${act('pages', 'Renvoyer les pages de connexion')}
+        <a class="btn quiet" href="/app/routeurs/${r.id}/diagnostic">Diagnostic</a>
         ${act('redemarrer', 'Redémarrer', 'quiet', `Redémarrer ${r.name} ? Les clients seront coupés environ deux minutes.`)}
         <a class="btn quiet" href="/app/routeurs/${r.id}/importer">Importer depuis MikhMon</a>
         <a class="btn quiet" href="/app/routeurs/${r.id}/relier">Relier à nouveau</a>
         ${act('retirer', 'Retirer ce routeur', 'danger', `Retirer ${r.name} ? Ses tickets non utilisés seront supprimés. Les ventes restent dans l’historique.`)}
       </div><p class="muted">« Relier à nouveau » sert après une remise à zéro ou un changement d’appareil : les tickets y sont recréés.</p></section>`)
+  })
+
+  app.get('/app/routeurs/:id/diagnostic', async (req, reply) => {
+    const r = await get(req)
+    const [ops, failed, cuts, prov] = await Promise.all([
+      one(pool, 'select count(*) n, min(created_at) oldest from router_ops where router_id = $1 and acked_at is null', r.id),
+      one(pool, `select count(*) n from router_ops where router_id = $1 and failed and acked_at > now() - interval '7 days'`, r.id),
+      one(pool, `select count(*) n from router_events where router_id = $1 and kind in ('online','restart') and gap_s > 0 and at > now() - interval '7 days'`, r.id),
+      one(pool, 'select count(*) n from tickets where router_id = $1 and status = $2 and synced_at is null', r.id, 'new'),
+    ])
+    const [major, minor] = (/^(\d+)\.(\d+)/.exec(r.version ?? '') ?? [0, 0, 0]).slice(1).map(Number) as [number, number]
+    const relink = html`<a href="/app/routeurs/${r.id}/relier">Relier à nouveau</a>`
+    const checks: [boolean, string, unknown][] = [
+      [r.state === 'online', 'Liaison avec la plateforme', r.state === 'online' ? 'Le routeur répond.' : html`Sans réponse depuis ${r.last_seen ? roughly((Date.now() - r.last_seen) / 1000) : 'toujours'}. Vérifiez le courant, puis internet : dans WinBox, <code>/ping 1.1.1.1 count=4</code>. Si le ping passe, essayez ${relink}.`],
+      [major > 7 || (major === 7 && minor >= 19), 'Version de RouterOS', major ? `${r.version}. Il faut 7.19 ou plus récent.` : 'Inconnue.'],
+      [r.agent >= AGENT_VERSION, 'Scripts de la plateforme', r.agent >= AGENT_VERSION ? 'À jour.' : html`Anciens : ${relink}.`],
+      [!!r.clock_ok, 'Heure', r.clock_ok ? 'Confirmée.' : html`Pas confirmée : le décompte des tickets attend. Dans WinBox, <code>/system/ntp/client/print</code> doit afficher <code>synchronized</code>. Le port UDP 123 doit être ouvert vers internet.`],
+      [!!r.login_host, 'Hotspot', r.login_host ? `Page de connexion : ${r.login_host}` : html`Aucun hotspot actif n’a été trouvé. ${relink} et choisissez « Créer aussi le hotspot ».`],
+      [!ops!.n || Date.now() - ops!.oldest < 10 * 60000, 'Ordres en attente', ops!.n ? `${plural(ops!.n, 'ordre')}, le plus ancien depuis ${roughly((Date.now() - ops!.oldest) / 1000)}.` : 'Aucun.'],
+      [!failed!.n, 'Ordres refusés', failed!.n ? html`${failed!.n} en 7 jours. Le motif est dans <code>/log/print where message~"wifizone"</code>.` : 'Aucun en 7 jours.'],
+      [!prov!.n, 'Tickets reçus', prov!.n ? `${plural(prov!.n, 'ticket pas encore arrivé', 'tickets pas encore arrivés')} sur le routeur.` : 'Tous les tickets sont sur le routeur.'],
+      [cuts!.n < 4, 'Stabilité', cuts!.n ? `${plural(cuts!.n, 'coupure ou redémarrage', 'coupures ou redémarrages')} en 7 jours.${cuts!.n >= 4 ? ' Vérifiez l’alimentation, la multiprise et le câble internet.' : ''}` : 'Aucune coupure en 7 jours.'],
+    ]
+    const bad = checks.filter((c) => !c[0]).length
+    return page(req, reply, `Diagnostic de ${r.name}`, html`<p>${bad ? `${plural(bad, 'point')} à regarder.` : 'Tout va bien de notre côté.'} Dernier échange : ${when(r.last_seen, r.timezone) || 'jamais'}.</p>
+      <section class="card"><ul class="rows">${checks.map(([ok, label, text]) => html`<li><div><b>${label}</b><small>${text}</small></div>${ok ? badge('ok', 'Bon') : badge('bad', 'À voir')}</li>`)}</ul></section>
+      <section class="card"><h2>Mettre à jour RouterOS</h2><p>Installe la dernière version stable de MikroTik, puis redémarre. Comptez 5 minutes sans Wi-Fi. Faites-le quand il y a peu de clients, et jamais pendant un orage ou un délestage : une coupure de courant à ce moment peut bloquer le routeur.</p>
+        <form method="post" action="/app/routeurs/${r.id}/mettre-a-jour" data-confirm="Mettre à jour ${r.name} maintenant ? Les clients seront coupés environ 5 minutes."><button class="btn quiet">Mettre à jour maintenant</button></form></section>
+      <p><a href="/app/routeurs/${r.id}">Revenir au routeur</a></p>`)
+  })
+  app.post('/app/routeurs/:id/mettre-a-jour', async (req, reply) => {
+    const r = await get(req)
+    online(r)
+    if (r.agent < 2) throw new UserError('Reliez d’abord ce routeur à nouveau : ses scripts sont trop anciens.')
+    await push(pool, r.id, 'V|')
+    await log(pool, req.org.id, req.user.email, `Mise à jour de RouterOS demandée sur « ${r.name} ».`)
+    flash(reply, 'Mise à jour demandée. S’il existe une version plus récente, le routeur redémarre dans quelques minutes.')
+    return reply.redirect(`/app/routeurs/${r.id}`)
   })
 
   app.get('/app/routeurs/:id/modifier', async (req, reply) => {

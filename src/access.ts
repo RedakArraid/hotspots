@@ -7,9 +7,9 @@ export const ROLES: Record<string, [name: string, help: string]> = {
   reader: ['Lecture seule', 'Voit les ventes et les routeurs, sans rien modifier.'],
 }
 
-const OWNER = /^\/app\/(abonnement|en-ligne|associes|reglages|parrainage|export)(\/|$)/
+const OWNER = /^\/app\/(abonnement|en-ligne|associes|reglages|parrainage|export|aide\/acces)(\/|$)/
 /** Touche tous les routeurs à la fois : fermé à une personne limitée à certains d'entre eux. */
-const WIDE = /^\/app\/(vendeurs|journal|clients|page-connexion|routeurs\/(appareils|nouveau|groupe))(\/|$)/
+const WIDE = /^\/app\/(vendeurs|journal|clients|alertes|page-connexion|routeurs\/(appareils|nouveau|groupe))(\/|$)/
 const TECH = /^\/app\/(routeurs|connectes|guides|alertes)(\/|$)/
 const ACTS = /\/(relier|importer|hotspot)(\/|$)/
 
@@ -17,8 +17,8 @@ const ACTS = /\/(relier|importer|hotspot)(\/|$)/
 export function may(u: Row, path: string, write = false): boolean {
   if (u.role === 'owner') return true
   if (/^\/app\/profil(\/|$)/.test(path)) return true
-  if (/^\/app\/aide(\/|$)/.test(path)) return u.role !== 'reader' || !write
   if (OWNER.test(path)) return false
+  if (/^\/app\/aide(\/|$)/.test(path)) return u.role !== 'reader' || !write
   if (u.router_ids && (WIDE.test(path) || (write && /^\/app\/forfaits(\/|$)/.test(path)))) return false
   if (u.role === 'manager') return true
   if (u.role === 'tech') return TECH.test(path) || (!write && /^\/app\/(forfaits|tickets)(\/|$)/.test(path))

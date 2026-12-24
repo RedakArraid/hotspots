@@ -79,6 +79,12 @@ export async function refreshBill(id: string, minAgeS = 0): Promise<Row | undefi
     await run(db, 'update orgs set paid_until = $2, max_routers = $3, billed = true, reminded = null where id = $1', org.id, until, cur.routers)
     await log(db, org.id, 'Plateforme', `Abonnement payé : ${plural(cur.routers, 'routeur')}, ${cur.months} mois, ${money(cur.amount, org as any)}${until ? `, jusqu’au ${day(until, 'UTC')}` : ''}.`)
     if (until) await notify(db, org.id, `✅ Abonnement payé. Il court jusqu’au ${day(until, 'UTC')} pour ${plural(cur.routers, 'routeur')}. Merci !`, 'Abonnement payé')
+    const days = (await platform(db)).referral_days
+    if (days && org.referred_by && !org.referral_paid) {
+      await run(db, 'update orgs set referral_paid = true where id = $1', org.id)
+      const sponsor = await one(db, `update orgs set paid_until = greatest(paid_until, current_date) + $2::int, reminded = null where id = $1 and paid_until is not null returning id`, org.referred_by, days)
+      if (sponsor) await notify(db, sponsor.id, `🎁 « ${org.name} » s’est abonné grâce à vous : ${plural(days, 'jour')} d’abonnement en plus.`)
+    }
     await notifyTeam(db, 'Abonnement payé', `💰 « ${org.name} » a payé ${money(cur.amount, org as any)} : ${plural(cur.routers, 'routeur')}, ${cur.months} mois.`)
     return one(db, `update bills set status = 'paid', detail = null, paid_at = now(), provider_ref = $2, paid_until = $3 where id = $1 returning *`, id, state.state === 'paid' ? state.ref : null, until)
   })

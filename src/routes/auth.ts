@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify'
 import { ROLES } from '../access.ts'
-import { log, notifyTeam } from '../audit.ts'
-import { closeSession, currentUser, openSession, throttle } from '../auth.ts'
+import { log, notify, notifyTeam } from '../audit.ts'
+import { closeSession, currentUser, newDevice, openSession, throttle } from '../auth.ts'
 import { config } from '../config.ts'
 import { countries } from '../countries.ts'
 import { checkPassword, checkTotp, hashPassword, open, sha256, token } from '../crypto.ts'
@@ -86,6 +86,10 @@ export default async function (app: FastifyInstance) {
     }
     byIp.clear()
     await openSession(reply, user.id)
+    if (await newDevice(req, reply, user.id)) {
+      const text = `🔐 Connexion de ${user.name} depuis un nouvel appareil ou navigateur. Si ce n’est pas normal, changez son mot de passe.`
+      await (user.org_id ? notify(pool, user.org_id, text, 'Nouvelle connexion à votre compte') : notifyTeam(pool, 'Nouvelle connexion à l’équipe', text))
+    }
     return reply.redirect(user.org_id ? '/app' : '/equipe')
   })
 
@@ -94,10 +98,10 @@ export default async function (app: FastifyInstance) {
     return reply.redirect('/connexion')
   })
 
-  app.get('/inscription', async (_req, reply) => {
+  app.get('/inscription', async (req, reply) => {
     if (!config.signup) throw new UserError('Les inscriptions sont fermées.', 404)
     return reply.type('text/html').send(gate('Créer un compte', html`
-      <form method="post" class="form">
+      <form method="post" class="form"><input type="hidden" name="parrain" value="${String((req.query as any).parrain ?? '').slice(0, 20)}">
         ${field('Nom de votre activité', html`<input name="org" required maxlength="80">`, 'Vos clients le verront sur la page de connexion.')}
         ${field('Pays', html`<select name="country" required>${options(Object.entries(countries).map(([k, c]) => [k, c.name]), 'CI')}</select>`, 'Il fixe la devise, l’heure et les moyens de paiement.')}
         ${field('Votre nom', html`<input name="name" autocomplete="name" required maxlength="80">`)}
@@ -121,9 +125,9 @@ export default async function (app: FastifyInstance) {
     const hash = await hashPassword(checkNewPassword(String(b.password ?? '')))
     const userId = await tx(async (db) => {
       if (await one(db, 'select 1 from users where email = $1', email)) throw new UserError('Un compte existe déjà avec cette adresse. Connectez-vous.')
-      const org = (await one(db, `insert into orgs (name, country, currency, decimals, timezone, webhook_key, terms_at, paid_until)
-        values ($1, $2, $3, $4, $5, $6, now(), case when $7::int > 0 then current_date + $7::int end) returning id`,
-      text(b, 'org', 'Nom de votre activité', 80), country, def.currency, def.decimals, def.timezone, token(18), config.trialDays))!
+      const org = (await one(db, `insert into orgs (name, country, currency, decimals, timezone, webhook_key, terms_at, paid_until, referred_by)
+        values ($1, $2, $3, $4, $5, $6, now(), case when $7::int > 0 then current_date + $7::int end, (select id from orgs where ref_code = $8 and not demo)) returning id`,
+      text(b, 'org', 'Nom de votre activité', 80), country, def.currency, def.decimals, def.timezone, token(18), config.trialDays, String(b.parrain ?? '') || null))!
       const user = (await one(db, 'insert into users (org_id, email, name, pass_hash) values ($1, $2, $3, $4) returning id',
         org.id, email, text(b, 'name', 'Votre nom', 80), hash))!
       await log(db, org.id, email, 'Compte créé.')
@@ -131,6 +135,7 @@ export default async function (app: FastifyInstance) {
       return user.id
     })
     await openSession(reply, userId)
+    await newDevice(req, reply, userId)
     return reply.redirect('/app')
   })
 
@@ -157,6 +162,7 @@ export default async function (app: FastifyInstance) {
       return made
     })
     await openSession(reply, u.id)
+    await newDevice(req, reply, u.id)
     return reply.redirect('/app')
   })
 

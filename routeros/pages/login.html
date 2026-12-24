@@ -2,16 +2,16 @@
 <html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="pragma" content="no-cache"><meta http-equiv="expires" content="-1"><title>%%NAME%%</title>
 <style>
-*{box-sizing:border-box}body{margin:0;min-height:100vh;font:17px/1.5 system-ui,sans-serif;background:#232d6b;color:#161a35;display:grid;place-items:center;padding:16px}
+*{box-sizing:border-box}body{margin:0;min-height:100vh;font:17px/1.5 system-ui,sans-serif;background:%%BG%%;color:#161a35;display:grid;place-items:center;padding:16px}
 main{width:100%;max-width:380px;background:#fff;border-radius:14px;padding:28px 24px}h1{margin:0 0 4px;font-size:1.5rem;line-height:1.2}p{margin:8px 0}
 label{display:block;font-weight:600;margin:20px 0 6px}input[type=text]{width:100%;padding:14px;font:600 1.5rem ui-monospace,monospace;letter-spacing:.12em;text-align:center;border:2px solid #232d6b;border-radius:8px;background:#fff;color:#161a35}
 button,.buy{display:block;width:100%;margin-top:12px;padding:14px;border:0;border-radius:8px;font:600 1.05rem system-ui,sans-serif;text-align:center;text-decoration:none;cursor:pointer}
-button{background:#f3b32b;color:#161a35}.buy{border:2px solid #c9cde2;color:#232d6b}.err{background:#fdeceb;color:#8f1d16;border-radius:8px;padding:10px 12px}summary{margin-top:14px;color:#232d6b;font-size:.95rem;cursor:pointer}.msg{color:#4d5274}a{color:#232d6b}
+button{background:%%BTN%%;color:%%BTNINK%%}.buy{border:2px solid #c9cde2;color:#232d6b}.err{background:#fdeceb;color:#8f1d16;border-radius:8px;padding:10px 12px}summary{margin-top:14px;color:#232d6b;font-size:.95rem;cursor:pointer}.notice{background:#fdf1d8;color:#7a4d00;border-radius:8px;padding:10px 12px;font-weight:600}img{display:block;max-width:200px;max-height:90px;margin:0 auto 14px}.plans{list-style:none;margin:18px 0 0;padding:0}.plans li{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:8px 0;border-top:1px solid #dfe2ee}.plans small{display:block;color:#4d5274}.plans b{white-space:nowrap}.msg{color:#4d5274}a{color:#232d6b}
 :focus-visible{outline:3px solid #7d8bff;outline-offset:2px}
 </style></head><body>
 <form name="chap" action="$(link-login-only)" method="post" hidden>
 <input type="hidden" name="username"><input type="hidden" name="password"><input type="hidden" name="dst" value="$(link-orig)"><input type="hidden" name="popup" value="false"></form>
-<main><h1>%%NAME%%</h1>%%MESSAGE%%
+<main>%%LOGO%%<h1>%%NAME%%</h1>%%MESSAGE%%
 $(if error)<p class="err" id="err" role="alert">$(error)</p>$(endif)
 <form name="login" action="$(link-login-only)" method="post">
 <label for="code">Code du ticket</label>
@@ -20,7 +20,7 @@ $(if error)<p class="err" id="err" role="alert">$(error)</p>$(endif)
 <input type="hidden" name="password"><input type="hidden" name="dst" value="$(link-orig)"><input type="hidden" name="popup" value="false">
 <button>Se connecter</button></form>
 <a class="buy" href="%%PORTAL%%?mac=$(mac-esc)">Voir les tarifs et acheter</a>
-%%PHONE%%</main>
+%%PLANS%%%%PHONE%%</main>
 $(if chap-id)<script src="/md5.js"></script>$(endif)
 <script>
 var f=document.forms.login,e=document.getElementById('err'),k=document.getElementById('pass'),again='';

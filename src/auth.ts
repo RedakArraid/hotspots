@@ -11,6 +11,8 @@ declare module 'fastify' {
     org: Row
     /** Routeurs que la personne peut voir. null : tous. */
     scope: number[] | null
+    /** Alertes pas encore lues. */
+    unseen: number
   }
 }
 
@@ -37,13 +39,19 @@ export const loadOrg = (id: number) =>
 
 async function load(req: FastifyRequest): Promise<Row | undefined> {
   const t = req.cookies[COOKIE]
-  return t ? one(pool, 'select u.* from sessions s join users u on u.id = s.user_id where s.token_hash = $1 and s.expires_at > now()', sha256(t)) : undefined
+  return t ? one(pool, 'select u.*, s.org_id as open_org from sessions s join users u on u.id = s.user_id where s.token_hash = $1 and s.expires_at > now()', sha256(t)) : undefined
 }
 
 /** Réserve une page aux gérants connectés, et charge leur compte. */
 export async function requireOrg(req: FastifyRequest, reply: FastifyReply) {
   const user = await load(req)
   if (!user) return reply.redirect('/connexion')
+  if (!user.org_id && user.open_org) {
+    // Personne de l'équipe, avec l'accord du gérant et tant qu'il dure.
+    const org = await loadOrg(user.open_org)
+    if (!org?.support_until || org.support_until < new Date()) return reply.redirect('/equipe')
+    Object.assign(user, { org_id: org.id, role: 'manager' })
+  }
   if (!user.org_id) return reply.redirect('/equipe')
   req.user = user
   req.org = (await loadOrg(user.org_id))!
@@ -55,6 +63,7 @@ export async function requireOrg(req: FastifyRequest, reply: FastifyReply) {
     if (path === '/app') return reply.redirect('/app/routeurs')
     throw new UserError(user.role === 'reader' ? 'Votre accès est en lecture seule.' : 'Votre accès ne couvre pas cette page. Demandez à la personne qui gère le compte.', 403)
   }
+  req.unseen = may(user, '/app/alertes') ? (await one(pool, 'select count(*) n from (select 1 from notices where org_id = $1 and id > $2 limit 100) x', user.org_id, user.seen_notice))!.n : 0
 }
 
 /** Réserve une page à l'équipe de la plateforme. */
@@ -66,6 +75,14 @@ export async function requireTeam(req: FastifyRequest, reply: FastifyReply) {
 }
 
 export const currentUser = load
+
+/** Retient cet appareil. Renvoie vrai si la personne en utilisait d'autres et que celui-ci est nouveau. */
+export async function newDevice(req: FastifyRequest, reply: FastifyReply, userId: number): Promise<boolean> {
+  let device = req.cookies.wz_device
+  if (!device) reply.setCookie('wz_device', device = token(18), { ...cookie, maxAge: 2 * 365 * 86400 })
+  const before = (await one(pool, 'select count(*) n from known_devices where user_id = $1', userId))!.n
+  return await run(pool, 'insert into known_devices (user_id, device_hash) values ($1, $2) on conflict do nothing', userId, sha256(device)) > 0 && before > 0
+}
 
 /** Suspendu ou impayé : on garde l'accès aux données et les tickets vendus, sans rien créer. */
 export function mustBeActive(org: Row): void {

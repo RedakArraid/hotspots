@@ -39,6 +39,7 @@ export default async function (app: FastifyInstance) {
           <form method="post"><input type="hidden" name="routers" value="${n}"><input type="hidden" name="months" value="${m}"><button class="btn">Payer</button></form></li>`)}</ul>
         <p class="muted">Les jours qui vous restent sont gardés.${o.billed && n !== o.max_routers ? ' Comme le nombre de routeurs change, ils sont convertis à valeur égale.' : ''} Rien n’est renouvelé ni prélevé automatiquement.</p></section>`
       : html`<section class="card"><h2>Renouveler</h2><p>Le paiement en ligne n’est pas encore ouvert pour votre pays. <a href="/app/aide">Écrivez à l’équipe</a>${config.supportContact ? ` ou appelez : ${config.supportContact}` : ''}.</p></section>`}
+      ${p.referral_days ? html`<p><a href="/app/parrainage">Parrainez un autre gérant</a> et gagnez ${plural(p.referral_days, 'jour')} d’abonnement.</p>` : ''}
       ${bills.length ? html`<section class="card"><h2>Paiements</h2><ul class="rows">${bills.map((b) => html`<li><div><a href="/app/abonnement/${b.id}"><b>${money(b.amount, u)}</b></a><small>${day(b.created_at, o.timezone)} · ${plural(b.routers, 'routeur')}, ${b.months} mois</small></div>${STATUS[b.status]}</li>`)}</ul></section>` : ''}`)
   })
 

@@ -11,8 +11,9 @@ async function mailAll(db: Db, users: { email: string }[], subject: string, text
   for (const u of users) await run(db, 'insert into outbox (email, subject, text) values ($1, $2, $3)', u.email, subject, text)
 }
 
-/** Message au gérant sur Telegram, si son compte est relié. Avec un `subject`, il part aussi par e-mail. */
+/** Message au gérant dans la page Alertes, et sur Telegram si son compte est relié. Avec un `subject`, il part aussi par e-mail. */
 export async function notify(db: Db, orgId: number, text: string, subject?: string): Promise<void> {
+  await run(db, 'insert into notices (org_id, text) values ($1, $2)', orgId, text)
   const org = await one(db, 'select telegram_chat_id from orgs where id = $1', orgId)
   if (org?.telegram_chat_id) {
     await run(db, 'insert into outbox (chat_id, text) values ($1, $2)', org.telegram_chat_id, text)
