@@ -1,0 +1,267 @@
+import assert from 'node:assert/strict'
+import { after, test } from 'node:test'
+import { app, Browser, finish, many, one, pawa, pool, run, signup, telegram, tx, url } from './env.ts'
+import { RouterSim } from '../scripts/router-sim.ts'
+
+const { detectOffline } = await import('../src/agent.ts')
+const { recheckPayments } = await import('../src/payments.ts')
+const { flushOutbox } = await import('../src/telegram.ts')
+const { totpAt } = await import('../src/crypto.ts')
+after(finish)
+
+const MAC = '6C:3B:6B:00:00:01'
+const awa = await signup('awa@exemple.ci')
+const router = new RouterSim(url)
+let routerId = 0
+let planId = 0
+let vendorId = 0
+const code = async (where: string) => (await one(pool, `select code from tickets where ${where} order by id limit 1`))!.code as string
+const debt = async () => {
+  const { VENDOR_TOTALS } = await import('../src/tickets.ts')
+  return (await one(pool, `${VENDOR_TOTALS} where v.id = $1`, vendorId))!.debt
+}
+const commandIn = (html: string) => /class="cmd"><code>(.*?)<\/code>/s.exec(html)![1]!.replaceAll('&#34;', '"').replaceAll('&#38;', '&')
+
+test('forfait, routeur et liaison', async () => {
+  let r = await awa.go('/app/forfaits/nouveau', { name: 'Journée', price: '500', duration: '24', unit: '3600', down: '5', up: '2', devices: '1', online: '1' })
+  assert.match(r.text, /Journée/)
+  planId = (await one(pool, 'select id from plans'))!.id
+  r = await awa.go('/app/routeurs/nouveau', { name: 'Carrefour', place: 'Yopougon', timezone: 'Africa/Abidjan' })
+  const command = commandIn(r.text)
+  routerId = (await one(pool, 'select id from routers'))!.id
+  await router.install(command)
+  await assert.rejects(new RouterSim(url).install(command), /deja servi/, 'la ligne ne sert qu’une fois')
+  await router.sync()
+  assert.equal(router.profiles.get(`wz${planId}`), '2M/5M 1')
+  assert.equal(router.pages, 1)
+  assert.match((await awa.go(`/app/routeurs/${routerId}`)).text, /En ligne/)
+})
+
+test('un lot de 1 000 tickets arrive en entier sur le routeur, même si une réponse se perd', async () => {
+  vendorId = Number(/vendeurs\/(\d+)/.exec((await awa.go('/app/vendeurs/nouveau', { name: 'Koffi', phone: '07 01 02 03 04', commission: '10' })).url)![1])
+  assert.equal((await one(pool, 'select phone from vendors'))!.phone, '2250701020304')
+  const r = await awa.go('/app/tickets/nouveau', { plan: String(planId), router: String(routerId), vendor: String(vendorId), qty: '1000', length: '7' })
+  assert.match(r.text, /encore en route/)
+  router.dropNext = true
+  await router.sync()
+  assert.equal((await one(pool, 'select count(*) n from tickets where synced_at is not null'))!.n, 0, 'rien n’est confirmé sans accusé')
+  await router.sync()
+  assert.equal(router.users.size, 1000)
+  assert.equal((await one(pool, 'select count(*) n from tickets where synced_at is null'))!.n, 0)
+})
+
+test('la vente et la dette naissent à la première connexion', async () => {
+  const c = await code(`status = 'new'`)
+  assert.equal(await debt(), 0)
+  assert.ok(router.login(c, MAC))
+  await router.sync()
+  assert.equal(await debt(), 450, '500 F moins 10 %')
+  await router.sync()
+  assert.equal((await one(pool, 'select count(*) n from sales'))!.n, 1, 'une seule vente par ticket')
+  const page = await awa.go(`/app/routeurs/${routerId}`)
+  assert.ok(page.text.includes(c) && page.text.includes(MAC))
+  const paid = await awa.go(`/app/vendeurs/${vendorId}/encaisser`, { amount: '200', note: 'Espèces' })
+  assert.match(paid.text, /Reste à payer<\/dt><dd>250/)
+  assert.equal(await debt(), 250)
+  const pay = (await one(pool, 'select id from vendor_payments'))!.id
+  await awa.go(`/app/vendeurs/${vendorId}/versements/${pay}/annuler`, {})
+  assert.equal(await debt(), 450)
+})
+
+test('un ticket expire sur le routeur sans la plateforme, puis elle l’apprend', async () => {
+  const c = await code(`status = 'active'`)
+  router.shift = 86400 + 5
+  router.tick()
+  assert.equal(router.login(c, MAC), false, 'coupé sans aucun échange')
+  router.shift = 0
+  await router.sync()
+  assert.equal((await one(pool, 'select status from tickets where code = $1', c))!.status, 'expired')
+  assert.ok(!router.users.has(c), 'retiré du routeur une fois signalé')
+})
+
+test('suppression par lots : jamais un ticket utilisé', async () => {
+  const used = await code(`status = 'new'`)
+  router.login(used, MAC)
+  const rows = await many(pool, `select id, code from tickets where status = 'new' order by id limit 3`)
+  const r = await awa.go('/app/tickets/supprimer', { ids: rows.map((t) => String(t.id)) })
+  assert.match(r.text, /3 tickets supprimés/)
+  await router.sync()
+  assert.ok(!router.users.has(rows[1]!.code))
+  const t = (await one(pool, 'select status, (select count(*) from sales s where s.ticket_id = t.id) sold from tickets t where code = $1', used))!
+  assert.deepEqual([t.status, t.sold], ['active', 1], 'déjà vendu sur place : la vente est gardée')
+})
+
+test('déconnecter, bloquer, couper, redémarrer', async () => {
+  const c = await code(`status = 'active'`)
+  await awa.go(`/app/routeurs/${routerId}/deconnecter`, { code: c })
+  await router.sync()
+  assert.equal(router.active.size, 0)
+  await awa.go('/app/routeurs/appareils', { mac: '6c-3b-6b-00-00-01', note: '' })
+  await router.sync()
+  assert.equal(router.login(c, MAC), false)
+  const blocked = (await one(pool, 'select id from blocked_devices'))!.id
+  await awa.go(`/app/routeurs/appareils/${blocked}/debloquer`, {})
+  await router.sync()
+  assert.ok(router.login(c, MAC))
+  const t = (await one(pool, 'select id from tickets where code = $1', c))!
+  await awa.go(`/app/tickets/${t.id}/couper`, {})
+  await router.sync()
+  await router.sync()
+  assert.ok(!router.users.has(c))
+  await awa.go(`/app/routeurs/${routerId}/redemarrer`, {})
+  await router.sync()
+  await router.sync()
+  assert.equal(router.reboots, 1, 'pas de redémarrage en boucle')
+})
+
+test('un routeur remis à zéro retrouve ses tickets et le temps restant', async () => {
+  const c = await code(`status = 'new'`)
+  router.login(c, MAC)
+  await router.sync()
+  const end = (await one(pool, 'select extract(epoch from expires_at)::bigint e from tickets where code = $1', c))!.e
+  const before = router.users.size
+  const fresh = new RouterSim(url)
+  await fresh.install(commandIn((await awa.go(`/app/routeurs/${routerId}/relier`)).text))
+  await assert.rejects(router.sync(), /401/, 'l’ancien accès est coupé')
+  await fresh.sync()
+  assert.equal(fresh.users.size, before)
+  assert.equal(Number(fresh.users.get(c)!.comment.slice(5, 15)), end)
+  Object.assign(router, { token: fresh.token, users: fresh.users, profiles: fresh.profiles, active: fresh.active, batch: fresh.batch })
+})
+
+test('alertes Telegram : liaison, coupure et retour', async () => {
+  const org = (await one(pool, 'select id from orgs'))!
+  await run(pool, `update orgs set telegram_chat_id = '42' where id = $1`, org.id)
+  await run(pool, `update routers set last_seen = now() - interval '10 minutes'`)
+  await tx((db) => detectOffline(db, 180))
+  await flushOutbox()
+  assert.match(telegram.sent.at(-1)!.text, /Carrefour ne répond plus depuis 10 min/)
+  router.uptime = 90
+  await router.sync()
+  await flushOutbox()
+  assert.match(telegram.sent.at(-1)!.text, /est revenu en ligne après 10 min.*coupure de courant probable/)
+})
+
+test('achat en ligne : le code n’est donné qu’après confirmation du prestataire', async () => {
+  let r = await awa.go('/app/en-ligne', { provider: 'pawapay', live: '0', token: 'fausse', enabled: '1' })
+  assert.match(r.text, /refuse cette clé/)
+  await awa.go('/app/en-ligne', { provider: 'pawapay', live: '0', token: 'cle-valable', enabled: '1' })
+  const org = (await one(pool, 'select * from orgs'))!
+  assert.ok(org.online_enabled && !org.pay_token_enc.includes('cle-valable'))
+  const slug = (await one(pool, 'select slug from routers'))!.slug
+  const client = new Browser()
+  r = await client.go(`/p/${slug}?mac=${MAC}`)
+  assert.match(r.text, /500 F/)
+  r = await client.go(`/p/${slug}/acheter`, { plan: String(planId), mac: MAC })
+  assert.match(r.url, /^https:\/\/sandbox\.paywith/)
+  const sent = pawa.pages.at(-1)
+  assert.deepEqual([sent.amountDetails, sent.country], [{ amount: '500', currency: 'XOF' }, 'CIV'])
+  const id = sent.depositId
+
+  // Une fausse notification ne donne rien.
+  const callback = (body: object) => fetch(`${url}/notifications/${org.webhook_key}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+  await callback({ depositId: id, status: 'COMPLETED', amount: '500' })
+  assert.equal((await one(pool, 'select count(*) n from tickets where payment_id is not null'))!.n, 0)
+
+  const deposit = { depositId: id, status: 'COMPLETED', amount: '500.00', currency: 'XOF', payer: { accountDetails: { phoneNumber: '2250701021234' } }, providerTransactionId: 'T1' }
+  pawa.deposits.set(id, { ...deposit, amount: '5' })
+  await callback({ depositId: id })
+  assert.equal((await one(pool, 'select status from payments where id = $1', id))!.status, 'review', 'montant différent')
+
+  pawa.deposits.set(id, deposit)
+  await Promise.all([callback({ depositId: id }), callback({ depositId: id }), callback({ depositId: id })])
+  assert.equal((await one(pool, 'select count(*) n from tickets where payment_id = $1', id))!.n, 1, 'un seul ticket')
+  r = await client.go(`/achat/${id}`)
+  assert.match(r.text, /Activation du code/)
+  await router.sync()
+  r = await client.go(`/achat/${id}`)
+  const c = await code(`payment_id = '${id}'`)
+  assert.ok(r.text.includes(`http://wifizone.lan/login?wz=${c}`))
+  assert.ok(router.login(c, MAC))
+  await router.sync()
+  assert.equal((await one(pool, `select count(*) n from sales where channel = 'online'`))!.n, 1)
+
+  assert.match((await client.go(`/p/${slug}/retrouver`, { mac: MAC, last4: '1234' })).text, new RegExp(c))
+  assert.equal((await client.go(`/p/${slug}/retrouver`, { mac: MAC, last4: '9999' })).status, 404)
+})
+
+test('paiement dont la notification se perd, prestataire en panne, page abandonnée', async () => {
+  const slug = (await one(pool, 'select slug from routers'))!.slug
+  const buy = async () => { await new Browser().go(`/p/${slug}/acheter`, { plan: String(planId), mac: '' }); return pawa.pages.at(-1).depositId as string }
+  const [lost, left] = [await buy(), await buy()]
+  pawa.deposits.set(lost, { depositId: lost, status: 'COMPLETED', amount: '500', currency: 'XOF' })
+  await run(pool, `update payments set created_at = now() - interval '25 minutes' where id = any($1::uuid[])`, [lost, left])
+  pawa.down = true
+  await recheckPayments()
+  assert.equal((await one(pool, 'select status from payments where id = $1', left))!.status, 'pending', 'une panne ne conclut rien')
+  assert.equal((await new Browser().go(`/achat/${left}`)).status, 200)
+  assert.match((await new Browser().go(`/p/${slug}/acheter`, { plan: String(planId), mac: '' })).text, /Aucun montant n’a été débité/)
+  pawa.down = false
+  await run(pool, `update payments set checked_at = now() - interval '2 hours'`)
+  await recheckPayments()
+  assert.equal((await one(pool, 'select status from payments where id = $1', lost))!.status, 'paid')
+  assert.equal((await one(pool, 'select status from payments where id = $1', left))!.status, 'abandoned')
+})
+
+test('cloisonnement entre comptes', async () => {
+  const other = await signup('benin@exemple.bj', 'BJ', 'Zone Bénin')
+  const batch = (await one(pool, 'select id from batches'))!.id
+  const ticket = (await one(pool, `select id from tickets where status = 'new'`))!.id
+  for (const path of [`/app/routeurs/${routerId}`, `/app/forfaits/${planId}`, `/app/vendeurs/${vendorId}`, `/app/tickets/lots/${batch}`, `/app/tickets/lots/${batch}/imprimer`, '/equipe']) {
+    assert.equal((await other.go(path)).status, 404, path)
+  }
+  await other.go('/app/tickets/supprimer', { ids: [String(ticket)] })
+  assert.equal((await one(pool, 'select status from tickets where id = $1', ticket))!.status, 'new')
+  assert.equal((await other.go('/app/tickets/nouveau', { plan: String(planId), router: String(routerId), vendor: '', qty: '1', length: '7' })).status, 404)
+})
+
+test('sécurité : autre origine, texte piégé, double vérification, journal', async () => {
+  assert.equal((await awa.go('/app/reglages/telegram/arreter', {}, 'https://pirate.example')).status, 403)
+  await awa.go('/app/reglages', { name: '<script>alert(1)</script> $(mac)', phone: '', message: '', timezone: 'Africa/Abidjan' })
+  const page = await (await fetch(`${url}/agent/login.html`, { headers: { 'x-router-token': router.token } })).text()
+  assert.ok(!page.includes('<script>alert') && !page.includes('</b>$(mac)') && page.includes('&#36;(mac)'))
+  assert.ok(page.includes('$(link-login-only)') && page.includes('hexMD5'))
+  assert.equal((await fetch(`${url}/agent/login.html`)).status, 401)
+
+  const key = /<code>([A-Z2-7 ]+)<\/code>/.exec((await awa.go('/app/reglages')).text)![1]!.replaceAll(' ', '')
+  const step = Math.floor(Date.now() / 30000)
+  await awa.go('/app/reglages/double', { code: totpAt(key, step) })
+  const login = (c: string) => new Browser().go('/connexion', { email: 'awa@exemple.ci', password: 'motdepasse-solide', code: c })
+  assert.equal((await login('')).status, 401)
+  assert.equal((await login(totpAt(key, step))).status, 401, 'un code ne sert qu’une fois')
+  assert.equal((await login(totpAt(key, step + 1))).url, '/app')
+
+  await assert.rejects(pool.query('delete from audit'), /journal/)
+  assert.match((await awa.go('/app/journal')).text, /Double vérification activée/)
+})
+
+test('abonnement terminé : plus de création, mais les tickets vivent', async () => {
+  await run(pool, `update orgs set paid_until = current_date - 1 where name like '%script%'`)
+  const r = await awa.go('/app/tickets/nouveau', { plan: String(planId), router: String(routerId), vendor: '', qty: '1', length: '7' })
+  assert.equal(r.status, 403)
+  await router.sync()
+  assert.equal((await awa.go('/app/tickets')).status, 200)
+})
+
+test('toutes les pages s’affichent, et l’export est lisible', async () => {
+  const batch = (await one(pool, 'select id from batches'))!.id
+  for (const p of ['/app', '/app/ventes', `/app/ventes?du=2020-01-01&au=2030-01-01`, '/app/vendeurs', '/app/routeurs', '/app/routeurs/appareils', '/app/tickets?etat=new&page=2', '/app/tickets?q=%25', '/app/en-ligne', '/app/aide', '/app/reglages', `/app/tickets/lots/${batch}/imprimer?qr=1`]) {
+    assert.equal((await awa.go(p)).status, 200, p)
+  }
+  const csv = (await awa.go('/app/ventes.csv')).text
+  assert.match(csv, /"Date";"Ticket"/)
+  assert.match(csv, /"500";"50"/)
+  assert.equal(app.server.listening, true)
+})
+
+test('aide : demande, réponse de l’équipe', async () => {
+  const { hashPassword } = await import('../src/crypto.ts')
+  await run(pool, `insert into users (email, name, pass_hash, is_super) values ('equipe@exemple.ci', 'Mariam', $1, true)`, await hashPassword('motdepasse-equipe'))
+  const asked = await awa.go('/app/aide', { subject: 'Ticket bloqué', body: 'Bonjour' })
+  const boss = new Browser()
+  assert.equal((await boss.go('/connexion', { email: 'equipe@exemple.ci', password: 'motdepasse-equipe', code: '' })).url, '/equipe')
+  const id = /(\d+)$/.exec(asked.url)![1]
+  await boss.go(`/equipe/aide/${id}`, { body: 'Réglé.' })
+  assert.match((await awa.go(asked.url)).text, /Suivie par Mariam/)
+  assert.equal((await boss.go('/equipe')).status, 200)
+})

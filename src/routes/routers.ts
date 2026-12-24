@@ -1,0 +1,207 @@
+import type { FastifyInstance, FastifyRequest } from 'fastify'
+import { log } from '../audit.ts'
+import { mustBeActive, requireOrg } from '../auth.ts'
+import { timezones } from '../countries.ts'
+import { sha256, token } from '../crypto.ts'
+import { many, one, pool, run, tx, type Row } from '../db.ts'
+import { UserError } from '../errors.ts'
+import { duration, plural, roughly, when } from '../format.ts'
+import { html } from '../html.ts'
+import { body, found, id, mac, text } from '../input.ts'
+import { empty, field, flash, options, page } from '../layout.ts'
+import { push, pushAll } from '../ops.ts'
+import { installCommand } from '../routeros.ts'
+import { stateBadge } from './dashboard.ts'
+
+const get = async (req: FastifyRequest) => found(await one(pool,
+  'select * from routers where id = $1 and org_id = $2 and deleted_at is null', id((req.params as { id: string }).id), req.org.id))
+
+const online = (r: Row) => {
+  if (r.state !== 'online') throw new UserError('Le routeur est hors ligne. Attendez son retour pour lui envoyer cet ordre.')
+}
+
+const form = (org: Row, r: Partial<Row> = {}) => html`<form method="post" class="form card">
+  ${field('Nom du routeur', html`<input name="name" value="${r.name ?? ''}" required maxlength="60" placeholder="Maquis du carrefour">`)}
+  ${field('Lieu', html`<input name="place" value="${r.place ?? ''}" maxlength="120">`, 'Facultatif : quartier ou ville.')}
+  ${field('Fuseau horaire', html`<select name="timezone">${options(timezones.map((z) => [z, z.replaceAll('_', ' ')]), r.timezone ?? org.timezone)}</select>`, 'Il fixe l’heure à laquelle commence une nouvelle journée de vente.')}
+  <button class="btn">Enregistrer</button></form>`
+
+const read = (req: FastifyRequest) => {
+  const b = body(req)
+  const timezone = String(b.timezone)
+  if (!timezones.includes(timezone)) throw new UserError('Choisissez un fuseau horaire dans la liste.')
+  return [text(b, 'name', 'Nom du routeur', 60), text(b, 'place', 'Lieu', 120, false), timezone] as const
+}
+
+/** Nouvelle ligne d'installation, valable 24 h et une seule fois. */
+async function enroll(routerId: number): Promise<string> {
+  const t = token(18)
+  await run(pool, `update routers set enroll_hash = $2, enroll_expires = now() + interval '24 hours' where id = $1`, routerId, sha256(t))
+  return t
+}
+
+export default async function (app: FastifyInstance) {
+  app.addHook('preHandler', requireOrg)
+
+  app.get('/app/routeurs', async (req, reply) => {
+    const list = await many(pool, 'select * from routers where org_id = $1 and deleted_at is null order by name', req.org.id)
+    const add = html`<a class="btn" href="/app/routeurs/nouveau">Ajouter un routeur</a>`
+    return page(req, reply, 'Routeurs', list.length ? html`<section class="card"><ul class="rows">${list.map((r) => html`<li>
+      <div><a href="/app/routeurs/${r.id}"><b>${r.name}</b></a><small>${[r.place, r.board, r.state === 'online' && plural(r.active_count, 'client connecté', 'clients connectés')].filter(Boolean).join(' · ')}</small></div>${stateBadge(r)}</li>`)}</ul></section>
+      <p><a href="/app/routeurs/appareils">Appareils bloqués</a></p>`
+      : empty('Aucun routeur', 'Ajoutez votre premier routeur MikroTik. Il suffit de coller une ligne dans WinBox.', add), list.length ? add : undefined)
+  })
+
+  app.get('/app/routeurs/nouveau', async (req, reply) => page(req, reply, 'Ajouter un routeur', form(req.org)))
+
+  app.post('/app/routeurs/nouveau', async (req, reply) => {
+    mustBeActive(req.org)
+    const [name, place, timezone] = read(req)
+    const n = (await one(pool, 'select count(*) n from routers where org_id = $1 and deleted_at is null', req.org.id))!.n
+    if (n >= req.org.max_routers) throw new UserError(`Votre compte est limité à ${plural(req.org.max_routers, 'routeur')}. Demandez une augmentation depuis la page Aide.`)
+    const r = (await one(pool, 'insert into routers (org_id, name, place, timezone, slug) values ($1, $2, $3, $4, $5) returning id',
+      req.org.id, name, place, timezone, token(9)))!
+    await log(pool, req.org.id, req.user.email, `Routeur « ${name} » ajouté.`)
+    return reply.redirect(`/app/routeurs/${r.id}/relier`)
+  })
+
+  app.get('/app/routeurs/appareils', async (req, reply) => {
+    const list = await many(pool, 'select * from blocked_devices where org_id = $1 order by created_at desc', req.org.id)
+    return page(req, reply, 'Appareils bloqués', html`
+      <p>Un appareil bloqué n’a plus accès au Wi-Fi client, sur tous vos routeurs. Un téléphone peut changer d’adresse MAC : le blocage n’est pas une garantie.</p>
+      ${list.length ? html`<section class="card"><ul class="rows">${list.map((d) => html`<li><div><b class="code">${d.mac}</b><small>${d.note}</small></div>
+        <form method="post" action="/app/routeurs/appareils/${d.id}/debloquer"><button class="btn quiet">Débloquer</button></form></li>`)}</ul></section>` : ''}
+      <form method="post" class="form card"><h2>Bloquer un appareil</h2>
+        ${field('Adresse MAC', html`<input name="mac" required placeholder="6C:3B:6B:12:34:56" class="code">`)}
+        ${field('Note', html`<input name="note" maxlength="120">`, 'Facultatif : pour vous en souvenir.')}
+        <button class="btn">Bloquer cet appareil</button></form>`)
+  })
+
+  app.post('/app/routeurs/appareils', async (req, reply) => {
+    const b = body(req)
+    const m = mac(text(b, 'mac', 'Adresse MAC', 30))
+    await tx(async (db) => {
+      await run(db, 'insert into blocked_devices (org_id, mac, note) values ($1, $2, $3) on conflict (org_id, mac) do update set note = excluded.note', req.org.id, m, text(b, 'note', 'Note', 120, false))
+      await pushAll(db, req.org.id, `B|${m}|`)
+      await log(db, req.org.id, req.user.email, `Appareil ${m} bloqué sur tous les routeurs.`)
+    })
+    flash(reply, `L’appareil ${m} est bloqué. Vos routeurs l’appliquent dans la minute.`)
+    return reply.redirect('/app/routeurs/appareils')
+  })
+
+  app.post('/app/routeurs/appareils/:id/debloquer', async (req, reply) => {
+    await tx(async (db) => {
+      const d = found(await one(db, 'delete from blocked_devices where id = $1 and org_id = $2 returning mac', id((req.params as any).id), req.org.id))
+      await pushAll(db, req.org.id, `U|${d.mac}|`)
+      await log(db, req.org.id, req.user.email, `Appareil ${d.mac} débloqué.`)
+    })
+    flash(reply, 'Appareil débloqué.')
+    return reply.redirect('/app/routeurs/appareils')
+  })
+
+  app.get('/app/routeurs/:id/relier', async (req, reply) => {
+    const r = await get(req)
+    const cmd = installCommand(await enroll(r.id))
+    return page(req, reply, `Relier ${r.name}`, html`<section class="card" data-wait="/app/routeurs/${r.id}/etat" data-since="${r.last_seen?.getTime() ?? 0}">
+      <ol class="guide">
+        <li>Sur un ordinateur relié au routeur, ouvrez WinBox puis <b>New Terminal</b>. Il faut RouterOS 7.19 ou plus récent, et un hotspot déjà en place.</li>
+        <li>Collez cette ligne et validez.<pre class="cmd"><code>${cmd}</code></pre><button type="button" class="btn quiet" data-copy=".cmd code">Copier la ligne</button></li>
+        <li>Gardez cette page ouverte. Elle change dès que le routeur répond, en moins d’une minute.</li>
+      </ol>
+      <p class="waiting" role="status">En attente du routeur…</p></section>
+      <p class="muted">Cette ligne sert une seule fois et expire dans 24 heures. Elle donne accès à ce routeur : ne la partagez pas.</p>
+      <details class="card"><summary>Le routeur n’a pas encore de hotspot</summary><p>Le dossier <code>routeros/base</code> du projet contient une configuration complète pour un RB5009 et un hAP ax3. Suivez <code>docs/ROUTEUR.md</code>, puis revenez ici.</p></details>`)
+  })
+
+  app.get('/app/routeurs/:id/etat', async (req, reply) => {
+    const r = await get(req)
+    return reply.send({ online: r.state === 'online', seen: r.last_seen?.getTime() ?? 0, url: `/app/routeurs/${r.id}` })
+  })
+
+  app.get('/app/routeurs/:id', async (req, reply) => {
+    const r = await get(req)
+    if (r.state === 'pending') return reply.redirect(`/app/routeurs/${r.id}/relier`)
+    const [events, ops, failed] = await Promise.all([
+      many(pool, 'select * from router_events where router_id = $1 order by at desc limit 12', r.id),
+      one(pool, 'select count(*) n from router_ops where router_id = $1 and acked_at is null', r.id),
+      many(pool, `select line, acked_at from router_ops where router_id = $1 and failed and acked_at > now() - interval '1 day' order by id desc limit 5`, r.id),
+    ])
+    const act = (path: string, label: string, cls = 'quiet', confirm = '') => html`<form method="post" action="/app/routeurs/${r.id}/${path}" ${confirm ? html`data-confirm="${confirm}"` : ''}><button class="btn ${cls}">${label}</button></form>`
+    return page(req, reply, r.name, html`
+      <div data-refresh>
+      ${r.state === 'offline' ? html`<p class="note bad">Sans réponse depuis ${roughly((Date.now() - r.last_seen) / 1000)}. Les tickets déjà actifs continuent si le routeur est allumé. Les nouveaux tickets partiront dès son retour.</p>` : ''}
+      ${r.state === 'online' && !r.clock_ok ? html`<p class="note wait">L’heure du routeur n’est pas encore confirmée. Le décompte des nouveaux tickets démarrera ensuite. Si ce message reste, vérifiez System puis NTP Client.</p>` : ''}
+      ${ops!.n ? html`<p class="note wait">${plural(ops!.n, 'ordre en attente', 'ordres en attente')} d’envoi au routeur.</p>` : ''}
+      ${failed.length ? html`<p class="note bad">Le routeur a refusé ${plural(failed.length, 'ordre récent', 'ordres récents')}. Le détail est dans son journal : tapez <code>/log/print where message~"wifizone"</code>.</p>` : ''}
+      <section class="card"><dl class="facts">
+        <div><dt>État</dt><dd>${stateBadge(r)}</dd></div><div><dt>Depuis</dt><dd>${when(r.state_since, r.timezone)}</dd></div>
+        <div><dt>Modèle</dt><dd>${r.board}</dd></div><div><dt>RouterOS</dt><dd>${r.version}</dd></div>
+        <div><dt>Allumé depuis</dt><dd>${r.state === 'online' ? roughly(r.uptime_s) : 'Inconnu'}</dd></div><div><dt>Lieu</dt><dd>${r.place || 'Non précisé'}</dd></div></dl></section>
+      <section class="card"><h2>Clients connectés <span class="muted">${r.active_count}</span></h2>
+        ${r.active_list.length ? html`<div class="scroll"><table><thead><tr><th>Ticket</th><th>Appareil</th><th>Connecté depuis</th><th class="n">Reçu</th><th class="n">Envoyé</th><th></th></tr></thead><tbody>
+        ${r.active_list.map((a: Row) => html`<tr><td class="code"><a href="/app/tickets?q=${a.code}">${a.code}</a></td><td class="code">${a.mac}</td><td>${duration(a.s)}</td><td class="n">${mega(a.down)}</td><td class="n">${mega(a.up)}</td>
+          <td class="acts"><form method="post" action="/app/routeurs/${r.id}/deconnecter"><input type="hidden" name="code" value="${a.code}"><button class="linkish">Déconnecter</button></form>
+          ${a.mac ? html`<form method="post" action="/app/routeurs/appareils" data-confirm="Bloquer ${a.mac} sur tous vos routeurs ?"><input type="hidden" name="mac" value="${a.mac}"><input type="hidden" name="note" value="Bloqué depuis ${r.name}, ticket ${a.code}"><button class="linkish bad">Bloquer</button></form>` : ''}</td></tr>`)}</tbody></table></div>
+          ${r.active_count > r.active_list.length ? html`<p class="muted">Seuls les ${r.active_list.length} premiers sont affichés.</p>` : ''}` : html`<p class="muted">Personne n’est connecté en ce moment.</p>`}</section>
+      <section class="card"><h2>Coupures et redémarrages</h2>${events.length ? html`<ul class="rows">${events.map((e) => html`<li><span>${e.kind === 'offline' ? 'Hors ligne' : e.kind === 'restart' ? 'Redémarrage' : 'En ligne'}${e.kind === 'online' && e.gap_s ? ` après ${roughly(e.gap_s)}` : ''}</span><small>${when(e.at, r.timezone)}</small></li>`)}</ul>` : ''}</section>
+      </div>
+      <section class="card"><h2>Actions</h2><div class="btns">
+        <a class="btn quiet" href="/p/${r.slug}">Voir la page client</a>
+        <a class="btn quiet" href="/app/routeurs/${r.id}/modifier">Modifier</a>
+        ${act('pages', 'Renvoyer les pages de connexion')}
+        ${act('redemarrer', 'Redémarrer', 'quiet', `Redémarrer ${r.name} ? Les clients seront coupés environ deux minutes.`)}
+        <a class="btn quiet" href="/app/routeurs/${r.id}/relier">Relier à nouveau</a>
+        ${act('retirer', 'Retirer ce routeur', 'danger', `Retirer ${r.name} ? Ses tickets non utilisés seront supprimés. Les ventes restent dans l’historique.`)}
+      </div><p class="muted">« Relier à nouveau » sert après une remise à zéro ou un changement d’appareil : les tickets y sont recréés.</p></section>`)
+  })
+
+  app.get('/app/routeurs/:id/modifier', async (req, reply) => {
+    const r = await get(req)
+    return page(req, reply, `Modifier ${r.name}`, form(req.org, r))
+  })
+  app.post('/app/routeurs/:id/modifier', async (req, reply) => {
+    const r = await get(req)
+    await run(pool, 'update routers set name = $2, place = $3, timezone = $4 where id = $1', r.id, ...read(req))
+    await log(pool, req.org.id, req.user.email, `Routeur « ${r.name} » modifié.`)
+    flash(reply, 'Routeur modifié.')
+    return reply.redirect(`/app/routeurs/${r.id}`)
+  })
+
+  app.post('/app/routeurs/:id/deconnecter', async (req, reply) => {
+    const r = await get(req)
+    online(r)
+    const code = text(body(req), 'code', 'Ticket', 64)
+    if (!/^[\w.@:-]+$/.test(code)) throw new UserError('Code inconnu.')
+    await push(pool, r.id, `K|${code}|`)
+    await log(pool, req.org.id, req.user.email, `Ticket ${code} déconnecté de « ${r.name} ».`)
+    flash(reply, `Le ticket ${code} sera déconnecté dans la minute. Le client peut se reconnecter tant que son ticket est valable.`)
+    return reply.redirect(`/app/routeurs/${r.id}`)
+  })
+  app.post('/app/routeurs/:id/pages', async (req, reply) => {
+    const r = await get(req)
+    await push(pool, r.id, 'L|')
+    flash(reply, 'Les pages de connexion seront mises à jour au prochain échange.')
+    return reply.redirect(`/app/routeurs/${r.id}`)
+  })
+  app.post('/app/routeurs/:id/redemarrer', async (req, reply) => {
+    const r = await get(req)
+    online(r)
+    await push(pool, r.id, 'R|')
+    await log(pool, req.org.id, req.user.email, `Redémarrage de « ${r.name} » demandé.`)
+    flash(reply, 'Redémarrage demandé. Le routeur revient en ligne après environ deux minutes.')
+    return reply.redirect(`/app/routeurs/${r.id}`)
+  })
+  app.post('/app/routeurs/:id/retirer', async (req, reply) => {
+    const r = await get(req)
+    await tx(async (db) => {
+      await run(db, `update routers set deleted_at = now(), token_hash = null, enroll_hash = null, active_count = 0, active_list = '[]' where id = $1`, r.id)
+      await run(db, `update tickets set status = 'deleted' where router_id = $1 and status = 'new' and payment_id is null`, r.id)
+      await run(db, 'delete from router_ops where router_id = $1', r.id)
+      await log(db, req.org.id, req.user.email, `Routeur « ${r.name} » retiré.`)
+    })
+    flash(reply, `${r.name} est retiré. Pour nettoyer le routeur lui-même, importez routeros/uninstall.rsc.`)
+    return reply.redirect('/app/routeurs')
+  })
+}
+
+const mega = (bytes: number) => `${(bytes / 1048576).toLocaleString('fr-FR', { maximumFractionDigits: bytes < 10485760 ? 1 : 0 })} Mo`

@@ -1,0 +1,28 @@
+# Rattache ce routeur a %%APP%%. Peut etre relance sans risque.
+:if ([:len [/ip/hotspot/find]] = 0) do={ :error "Aucun hotspot sur ce routeur. Installez d'abord routeros/base (voir docs/ROUTEUR.md). Rien n'a ete change." }
+
+# Heure exacte, indispensable aux tickets et au HTTPS
+:if ([/system/ntp/client/get enabled] != true) do={ /system/ntp/client/set enabled=yes }
+:if ([:len [/system/ntp/client/servers/find]] = 0) do={
+  /system/ntp/client/servers/add address=time.cloudflare.com
+  /system/ntp/client/servers/add address=pool.ntp.org
+}
+
+/system/scheduler/remove [find where name~"^wz-"]
+/system/script/remove [find where name~"^wz-"]
+/system/script/add name=wz-login policy=read,write,test source=%%LOGIN%%
+/system/script/add name=wz-tick policy=read,write,test source=%%TICK%%
+/system/script/add name=wz-agent policy=read,write,test,ftp,reboot source=%%AGENT%%
+/system/scheduler/add name=wz-tick interval=1m start-time=startup policy=read,write,test on-event="/system/script/run wz-tick"
+/system/scheduler/add name=wz-agent interval=10s start-time=startup policy=read,write,test,ftp,reboot on-event="/system/script/run wz-agent"
+
+# Pages accessibles avant connexion : la plateforme et le paiement
+/ip/hotspot/walled-garden/remove [find where comment="wifizone"]
+/ip/hotspot/walled-garden/ip/remove [find where comment="wifizone"]
+%%GARDEN%%
+
+:global wzCount 0
+:global wzBusy
+:set wzBusy
+/system/script/run wz-agent
+:put "Termine. Le routeur doit apparaitre en ligne sur la plateforme."

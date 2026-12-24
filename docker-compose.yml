@@ -1,0 +1,47 @@
+# Production : ./deploy/install.sh prépare .env puis lance ces services.
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://wifizone:${DB_PASSWORD:?Lancez deploy/install.sh}@db:5432/wifizone
+      TRUST_PROXY: uniquelocal
+    depends_on: { db: { condition: service_healthy } }
+    logging: &logs { driver: json-file, options: { max-size: 10m, max-file: "5" } }
+
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment: { POSTGRES_USER: wifizone, POSTGRES_DB: wifizone, POSTGRES_PASSWORD: "${DB_PASSWORD}" }
+    volumes: [db:/var/lib/postgresql/data]
+    healthcheck: { test: [CMD-SHELL, pg_isready -U wifizone], interval: 5s, timeout: 3s, retries: 20 }
+    logging: *logs
+
+  # HTTPS automatique (certificat Let's Encrypt renouvelé tout seul)
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment: { SITE: "${PUBLIC_URL}" }
+    ports: ["80:80", "443:443"]
+    volumes: [./deploy/Caddyfile:/etc/caddy/Caddyfile:ro, caddy:/data]
+    logging: *logs
+
+  # Une sauvegarde par nuit, gardée 14 jours, dans ./backups
+  backup:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment: { PGPASSWORD: "${DB_PASSWORD}" }
+    volumes: [./backups:/backups]
+    depends_on: { db: { condition: service_healthy } }
+    entrypoint: [sh, -c]
+    command:
+      - |
+        umask 077
+        while true; do
+          f=/backups/wifizone-$$(date +%F-%H%M).dump
+          pg_dump -h db -U wifizone -Fc wifizone > $$f.tmp && mv $$f.tmp $$f && find /backups -name '*.dump' -mtime +14 -delete
+          sleep 86400
+        done
+
+volumes: { db: {}, caddy: {} }

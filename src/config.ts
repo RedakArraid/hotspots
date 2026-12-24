@@ -1,0 +1,35 @@
+function need(name: string): string {
+  const v = process.env[name]
+  if (!v) throw new Error(`Variable d'environnement manquante : ${name}`)
+  return v
+}
+
+const appKey = Buffer.from(need('APP_KEY'), 'hex')
+if (appKey.length !== 32) throw new Error('APP_KEY doit contenir 64 caractères hexadécimaux (openssl rand -hex 32)')
+
+export const config = {
+  appName: process.env.APP_NAME || 'Wifizone',
+  /** Adresse publique, sans barre finale. Les routeurs et les clients l'utilisent. */
+  publicUrl: need('PUBLIC_URL').replace(/\/+$/, ''),
+  databaseUrl: need('DATABASE_URL'),
+  appKey,
+  port: Number(process.env.PORT || 3000),
+  host: process.env.HOST || '0.0.0.0',
+  signup: process.env.SIGNUP !== '0',
+  trialDays: Number(process.env.TRIAL_DAYS || 14),
+  /** Active le prestataire de paiement fictif, pour les essais seulement. */
+  testPayments: process.env.ALLOW_TEST_PAYMENTS === '1',
+  telegramToken: process.env.TELEGRAM_BOT_TOKEN || '',
+  telegramApi: process.env.TELEGRAM_API || 'https://api.telegram.org',
+  /** Sans nouvelle depuis ce délai, un routeur est déclaré hors ligne. */
+  offlineAfterS: Number(process.env.OFFLINE_AFTER_S || 180),
+  supportContact: process.env.SUPPORT_CONTACT || '',
+  /** Adresses des proxys de confiance devant l'application, par exemple « uniquelocal ». */
+  trustProxy: process.env.TRUST_PROXY || '',
+  pawapayApi: {
+    sandbox: process.env.PAWAPAY_SANDBOX_API || 'https://api.sandbox.pawapay.io',
+    live: process.env.PAWAPAY_LIVE_API || 'https://api.pawapay.io',
+  },
+}
+
+export const secure = config.publicUrl.startsWith('https://')

@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="refresh" content="60"><title>%%NAME%%</title>
+<style>
+body{margin:0;min-height:100vh;font:17px/1.5 system-ui,sans-serif;background:#232d6b;color:#161a35;display:grid;place-items:center;padding:16px;box-sizing:border-box}
+main{width:100%;max-width:380px;background:#fff;border-radius:14px;padding:28px 24px;box-sizing:border-box}h1{margin:0 0 12px;font-size:1.5rem;line-height:1.2}
+dl{margin:0}dl div{display:flex;justify-content:space-between;gap:16px;padding:10px 0;border-top:1px solid #dfe2ee}dt{color:#4d5274}dd{margin:0;font-weight:600;text-align:right}
+button{width:100%;margin-top:16px;padding:14px;border:2px solid #c9cde2;border-radius:8px;background:#fff;color:#232d6b;font:600 1.05rem system-ui,sans-serif;cursor:pointer}a{color:#232d6b}
+</style></head><body><main><h1>Vous êtes connecté</h1><dl>
+<div><dt>Ticket</dt><dd>$(username)</dd></div><div><dt>Connecté depuis</dt><dd>$(uptime)</dd></div>
+$(if session-time-left)<div><dt>Temps de connexion restant, au plus</dt><dd>$(session-time-left)</dd></div>$(endif)
+<div><dt>Reçu</dt><dd>$(bytes-out-nice)</dd></div><div><dt>Envoyé</dt><dd>$(bytes-in-nice)</dd></div></dl>
+<form action="$(link-logout)"><button>Me déconnecter</button></form>
+<p>Le ticket s’arrête aussi à sa date de fin, comptée depuis la première connexion.</p>%%PHONE%%</main></body></html>

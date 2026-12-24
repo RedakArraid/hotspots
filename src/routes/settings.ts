@@ -1,0 +1,171 @@
+import type { FastifyInstance, FastifyRequest } from 'fastify'
+import QRCode from 'qrcode'
+import { log } from '../audit.ts'
+import { requireOrg, requireTeam } from '../auth.ts'
+import { config } from '../config.ts'
+import { countries, phoneFor, timezones } from '../countries.ts'
+import { checkPassword, checkTotp, hashPassword, newTotpSecret, open, seal, sha256, token } from '../crypto.ts'
+import { many, one, pool, run, type Row } from '../db.ts'
+import { UserError } from '../errors.ts'
+import { money, when } from '../format.ts'
+import { html, raw, type Raw } from '../html.ts'
+import { body, query, text } from '../input.ts'
+import { badge, field, flash, options, page, pager } from '../layout.ts'
+import { pushAll } from '../ops.ts'
+import { providers, providersFor } from '../payments.ts'
+import { telegramBot } from '../telegram.ts'
+import { checkNewPassword } from './auth.ts'
+
+const PAY: Record<string, string> = { pending: 'En attente', paid: 'Payé', failed: 'Refusé', abandoned: 'Abandonné', review: 'À vérifier' }
+
+async function securityCards(user: Row, base: string): Promise<Raw> {
+  let setup: Raw | string = ''
+  if (!user.totp_enabled) {
+    let secret = user.totp_secret_enc && open(user.totp_secret_enc)
+    if (!secret) {
+      secret = newTotpSecret()
+      await run(pool, 'update users set totp_secret_enc = $2 where id = $1', user.id, seal(secret))
+    }
+    const uri = `otpauth://totp/${encodeURIComponent(`${config.appName}:${user.email}`)}?secret=${secret}&issuer=${encodeURIComponent(config.appName)}`
+    setup = html`<details><summary>Activer la double vérification</summary><p>Scannez ce code avec Google Authenticator, Aegis ou une application du même type, puis tapez les 6 chiffres affichés.</p>
+      <div class="qrcode">${raw(await QRCode.toString(uri, { type: 'svg', margin: 2 }))}</div><p>Ou saisissez cette clé : <code>${secret.match(/.{4}/g)!.join(' ')}</code></p>
+      <form method="post" action="${base}/double" class="form">${field('Code à 6 chiffres', html`<input name="code" inputmode="numeric" autocomplete="one-time-code" required maxlength="7">`)}<button class="btn">Activer</button></form></details>`
+  }
+  return html`<section class="card"><h2>Double vérification ${user.totp_enabled ? badge('ok', 'Active') : badge('wait', 'Inactive')}</h2>
+      ${user.totp_enabled ? html`<form method="post" action="${base}/double/arreter" class="form">${field('Mot de passe', html`<input name="password" type="password" autocomplete="current-password" required>`)}<button class="btn quiet">Désactiver</button></form>` : setup}</section>
+    <form method="post" action="${base}/mot-de-passe" class="form card"><h2>Changer de mot de passe</h2>
+      ${field('Mot de passe actuel', html`<input name="old" type="password" autocomplete="current-password" required>`)}
+      ${field('Nouveau mot de passe', html`<input name="password" type="password" autocomplete="new-password" minlength="10" required>`, 'Vos autres appareils seront déconnectés.')}<button class="btn">Changer</button></form>`
+}
+
+/** Mot de passe et double vérification, communs aux gérants et à l'équipe. */
+function securityRoutes(app: FastifyInstance, base: string, back: string) {
+  app.post(`${base}/mot-de-passe`, async (req, reply) => {
+    const b = body(req)
+    if (!await checkPassword(String(b.old ?? ''), req.user.pass_hash)) throw new UserError('Le mot de passe actuel est incorrect.')
+    await run(pool, 'update users set pass_hash = $2 where id = $1', req.user.id, await hashPassword(checkNewPassword(String(b.password ?? ''))))
+    await run(pool, 'delete from sessions where user_id = $1 and token_hash <> $2', req.user.id, sha256(req.cookies.wz_session!))
+    await log(pool, req.user.org_id, req.user.email, 'Mot de passe changé.')
+    flash(reply, 'Mot de passe changé.')
+    return reply.redirect(back)
+  })
+  app.post(`${base}/double`, async (req, reply) => {
+    if (req.user.totp_enabled || !req.user.totp_secret_enc) return reply.redirect(back)
+    const step = checkTotp(open(req.user.totp_secret_enc), String(body(req).code ?? '').replace(/\s/g, ''))
+    if (!step) throw new UserError('Ce code ne correspond pas. Vérifiez l’heure de votre téléphone et réessayez.')
+    await run(pool, 'update users set totp_enabled = true, totp_last_step = $2 where id = $1', req.user.id, step)
+    await log(pool, req.user.org_id, req.user.email, 'Double vérification activée.')
+    flash(reply, 'Double vérification activée.')
+    return reply.redirect(back)
+  })
+  app.post(`${base}/double/arreter`, async (req, reply) => {
+    if (!await checkPassword(String(body(req).password ?? ''), req.user.pass_hash)) throw new UserError('Mot de passe incorrect.')
+    await run(pool, 'update users set totp_enabled = false, totp_secret_enc = null where id = $1', req.user.id)
+    await log(pool, req.user.org_id, req.user.email, 'Double vérification désactivée.')
+    flash(reply, 'Double vérification désactivée.')
+    return reply.redirect(back)
+  })
+}
+
+export async function teamSecurity(app: FastifyInstance) {
+  app.addHook('preHandler', requireTeam)
+  app.get('/equipe/securite', async (req, reply) => page(req, reply, 'Sécurité', await securityCards(req.user, '/equipe/securite')))
+  securityRoutes(app, '/equipe/securite', '/equipe/securite')
+}
+
+export default async function (app: FastifyInstance) {
+  app.addHook('preHandler', requireOrg)
+  securityRoutes(app, '/app/reglages', '/app/reglages')
+
+  app.get('/app/reglages', async (req, reply) => {
+    const o = req.org
+    const def = countries[o.country]
+    const bot = await telegramBot()
+    let code = o.telegram_link_code
+    if (bot && !o.telegram_chat_id && !code) {
+      code = token(18)
+      await run(pool, 'update orgs set telegram_link_code = $2 where id = $1', o.id, code)
+    }
+    return page(req, reply, 'Réglages', html`
+      <form method="post" class="form card"><h2>Votre activité</h2>
+        ${field('Nom', html`<input name="name" value="${o.name}" required maxlength="80">`, 'Affiché aux clients et sur les tickets.')}
+        ${field('Téléphone pour les clients', html`<input name="phone" type="tel" value="${o.phone ? `+${o.phone}` : ''}">`, 'Affiché sur la page de connexion.')}
+        ${field('Message aux clients', html`<textarea name="message" maxlength="300" rows="3">${o.portal_message}</textarea>`, 'Par exemple où acheter un ticket.')}
+        ${field('Fuseau horaire', html`<select name="timezone">${options(timezones.map((z) => [z, z.replaceAll('_', ' ')]), o.timezone)}</select>`)}
+        <button class="btn">Enregistrer</button><p class="muted">Pays : ${def?.name}. Devise : ${o.currency}. Ils sont fixés à la création du compte.</p></form>
+      <section class="card"><h2>Alertes Telegram ${o.telegram_chat_id ? badge('ok', 'Reliées') : ''}</h2>
+        ${!bot ? html`<p>Les alertes ne sont pas encore configurées sur cette plateforme.</p>` : o.telegram_chat_id ? html`<p>Vous êtes prévenu quand un routeur tombe, revient, ou quand un ticket est vendu en ligne.</p><div class="btns"><form method="post" action="/app/reglages/telegram/essai"><button class="btn quiet">Envoyer un essai</button></form><form method="post" action="/app/reglages/telegram/arreter"><button class="btn quiet">Arrêter les alertes</button></form></div>`
+          : html`<p>Ouvrez ce lien sur votre téléphone, puis touchez Démarrer.</p><a class="btn" href="https://t.me/${bot}?start=${code}">Relier Telegram</a>`}</section>
+      ${await securityCards(req.user, '/app/reglages')}
+      <section class="card" id="regles"><h2>Règles : ${def?.name}</h2>${def?.rules ? html`<ul>${def.rules.map((r) => html`<li>${r}</li>`)}</ul><p class="muted">Information générale relevée en décembre 2026, à confirmer auprès de l’${def.regulator}. Ce n’est pas un avis juridique.</p>` : html`<p>Les règles de ce pays n’ont pas été étudiées. Renseignez-vous auprès du régulateur des télécoms avant de vendre au public.</p>`}</section>`)
+  })
+  app.post('/app/reglages', async (req, reply) => {
+    const b = body(req)
+    const typed = text(b, 'phone', 'Téléphone', 30, false)
+    const phone = typed ? phoneFor(req.org.country, typed) : ''
+    if (phone === null) throw new UserError('Ce numéro de téléphone n’est pas valable. Ajoutez l’indicatif du pays.')
+    if (!timezones.includes(String(b.timezone))) throw new UserError('Choisissez un fuseau horaire dans la liste.')
+    await run(pool, 'update orgs set name = $2, phone = $3, portal_message = $4, timezone = $5 where id = $1', req.org.id, text(b, 'name', 'Nom', 80), phone, text(b, 'message', 'Message', 300, false), b.timezone)
+    await pushAll(pool, req.org.id, 'L|')
+    await log(pool, req.org.id, req.user.email, 'Réglages de l’activité modifiés.')
+    flash(reply, 'Réglages enregistrés. Les pages de connexion se mettent à jour dans la minute.')
+    return reply.redirect('/app/reglages')
+  })
+  app.post('/app/reglages/telegram/essai', async (req, reply) => {
+    await run(pool, 'insert into outbox (chat_id, text) select telegram_chat_id, $2 from orgs where id = $1 and telegram_chat_id is not null', req.org.id, `Essai réussi : les alertes de « ${req.org.name} » arrivent ici.`)
+    flash(reply, 'Message d’essai envoyé.')
+    return reply.redirect('/app/reglages')
+  })
+  app.post('/app/reglages/telegram/arreter', async (req, reply) => {
+    await run(pool, 'update orgs set telegram_chat_id = null where id = $1', req.org.id)
+    await log(pool, req.org.id, req.user.email, 'Alertes Telegram arrêtées.')
+    flash(reply, 'Alertes arrêtées.')
+    return reply.redirect('/app/reglages')
+  })
+
+  // Vente en ligne
+  app.get('/app/en-ligne', async (req, reply) => {
+    const o = req.org
+    const names = providersFor(o.country)
+    const pageNo = Math.max(1, Number(query(req).page) || 1)
+    const list = await many(pool, `select p.*, pl.name plan, r.name router, r.timezone, t.code from payments p join plans pl on pl.id = p.plan_id join routers r on r.id = p.router_id left join tickets t on t.payment_id = p.id
+      where p.org_id = $1 order by p.created_at desc limit 51 offset $2`, o.id, (pageNo - 1) * 50)
+    return page(req, reply, 'Vente en ligne', html`
+      <p>Vos clients paient par Mobile Money depuis la page de connexion et reçoivent leur code aussitôt. <b>L’argent arrive directement sur votre compte marchand</b> : ${config.appName} ne le touche jamais et ne prend aucune commission. Seuls les frais de votre prestataire s’appliquent.</p>
+      ${names.length ? html`<form method="post" class="form card"><h2>Votre compte marchand ${o.online_enabled ? badge('ok', o.pay_live ? 'Ouvert' : 'Ouvert en mode essai') : badge('off', 'Fermé')}</h2>
+        ${field('Prestataire', html`<select name="provider">${options(names.map((n) => [n, providers[n]!.name]), o.pay_provider)}</select>`)}
+        ${field('Mode', html`<select name="live">${options([['0', 'Essai, aucun argent réel'], ['1', 'Réel']], o.pay_live ? '1' : '0')}</select>`)}
+        ${field('Clé API', html`<input name="token" type="password" autocomplete="off" placeholder="${o.pay_token_enc ? 'Déjà enregistrée. Laissez vide pour la garder.' : ''}">`, 'Créée dans le tableau de bord du prestataire, dans le même mode. Elle est enregistrée chiffrée.')}
+        ${field('Adresse de notification', html`<input readonly class="code" value="${config.publicUrl}/notifications/${o.webhook_key}">`, 'À recopier dans le tableau de bord du prestataire, pour les dépôts (deposits).')}
+        <label class="check"><input type="checkbox" name="enabled" value="1" ${o.online_enabled ? raw('checked') : ''}><span>Ouvrir la vente en ligne</span></label>
+        <button class="btn">Vérifier et enregistrer</button></form>`
+        : html`<section class="card"><h2>Pas encore disponible : ${countries[o.country]?.name}</h2><p>Aucun prestataire de paiement n’est branché pour ce pays. Les tickets imprimés et les vendeurs fonctionnent normalement.</p></section>`}
+      ${list.length ? html`<section class="card"><h2>Paiements</h2><div class="scroll"><table><thead><tr><th>Date</th><th>Forfait</th><th>Routeur</th><th>État</th><th>Ticket</th><th class="n">Montant</th></tr></thead><tbody>
+        ${list.slice(0, 50).map((p) => html`<tr><td>${when(p.created_at, p.timezone)}</td><td>${p.plan}</td><td>${p.router}</td><td>${badge(p.status === 'paid' ? 'ok' : p.status === 'review' ? 'bad' : p.status === 'pending' ? 'wait' : 'off', PAY[p.status]!)}${p.live ? '' : html` <small>essai</small>`}${p.detail ? html`<br><small>${p.detail}</small>` : ''}</td><td class="code">${p.code}</td><td class="n">${money(p.amount, o as any)}</td></tr>`)}</tbody></table></div></section>${pager(new URLSearchParams(), pageNo, list.length > 50)}` : ''}`)
+  })
+  app.post('/app/en-ligne', async (req, reply) => {
+    const b = body(req)
+    const name = String(b.provider)
+    if (!providersFor(req.org.country).includes(name)) throw new UserError('Choisissez un prestataire dans la liste.')
+    const live = b.live === '1'
+    const typed = text(b, 'token', 'Clé API', 2000, false)
+    const same = name === req.org.pay_provider && live === req.org.pay_live
+    const secret = typed || (same && req.org.pay_token_enc ? open(req.org.pay_token_enc) : '')
+    if (!secret && name !== 'demo') throw new UserError('Collez la clé API de votre prestataire. Une clé d’essai ne marche pas en mode réel, et inversement.')
+    if (!await providers[name]!.verify({ token: secret, live }).catch(() => { throw new UserError('Le prestataire ne répond pas. Réessayez dans un instant.', 502) })) {
+      throw new UserError('Le prestataire refuse cette clé. Vérifiez qu’elle correspond bien au mode choisi.')
+    }
+    const enabled = b.enabled === '1'
+    await run(pool, 'update orgs set pay_provider = $2, pay_live = $3, pay_token_enc = $4, online_enabled = $5 where id = $1', req.org.id, name, live, secret ? seal(secret) : null, enabled)
+    await log(pool, req.org.id, req.user.email, `Vente en ligne ${enabled ? 'ouverte' : 'fermée'} : ${providers[name]!.name}, mode ${live ? 'réel' : 'essai'}.`)
+    flash(reply, enabled ? 'La vente en ligne est ouverte.' : 'Réglages enregistrés. La vente en ligne est fermée.')
+    return reply.redirect('/app/en-ligne')
+  })
+
+  app.get('/app/journal', async (req: FastifyRequest, reply) => {
+    const pageNo = Math.max(1, Number(query(req).page) || 1)
+    const list = await many(pool, 'select * from audit where org_id = $1 order by id desc limit 51 offset $2', req.org.id, (pageNo - 1) * 50)
+    return page(req, reply, 'Journal', html`<p>Tout ce qui a été fait sur votre compte. Rien ne peut y être modifié ni effacé.</p>
+      <section class="card"><ul class="rows">${list.slice(0, 50).map((a) => html`<li><div>${a.what}<small>${a.author}</small></div><small>${when(a.at, req.org.timezone)}</small></li>`)}</ul></section>${pager(new URLSearchParams(), pageNo, list.length > 50)}`)
+  })
+}
