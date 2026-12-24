@@ -1,7 +1,7 @@
 // Chaque page fonctionne sans ce fichier, sauf la copie et les mises à jour automatiques.
-if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('/public/sw.js').catch(() => {})
-}
+
+// Une version précédente gardait des pages sur l'appareil.
+navigator.serviceWorker?.getRegistrations().then((list) => list.forEach((r) => r.unregister()))
 
 document.addEventListener('keydown', (e) => {
   if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey) return
@@ -9,6 +9,12 @@ document.addEventListener('keydown', (e) => {
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || document.activeElement?.isContentEditable) return
   const input = document.querySelector('[data-quick-search]')
   if (input) { e.preventDefault(); input.focus(); input.select?.() }
+})
+
+document.addEventListener('keydown', (e) => {
+  if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey || document.activeElement?.matches('input, textarea, select')) return
+  const search = document.querySelector('[data-quick-search]')
+  if (search) { e.preventDefault(); search.focus() }
 })
 
 document.addEventListener('click', async (e) => {
@@ -47,11 +53,21 @@ document.addEventListener('change', (e) => {
   if (up && down) { up.value = pair[0]; down.value = pair[1] }
 })
 
+// Un lien vers un guide ou un réglage l'ouvre.
+const target = document.getElementById(location.hash.slice(1))
+if (target?.tagName === 'DETAILS') { target.open = true; target.scrollIntoView() }
+
+// Vitesse prédéfinie : remplit les deux champs, qui restent modifiables.
+document.querySelector('[data-speed-preset]')?.addEventListener('change', (e) => {
+  const [down, up] = e.target.value.split('/')
+  if (up) { e.target.form.elements.down.value = down; e.target.form.elements.up.value = up }
+})
+
 document.addEventListener('submit', (e) => {
   const ask = e.submitter?.dataset.ask ?? (e.submitter?.hasAttribute('formaction') ? '' : e.target.dataset.confirm)
   if (ask && !confirm(ask)) return e.preventDefault()
   // Évite un double lot ou un double encaissement sur une connexion lente.
-  if (e.target.method === 'post') setTimeout(() => { for (const b of e.target.querySelectorAll('button')) b.disabled = true })
+  if (e.target.method === 'post' && !e.submitter?.hasAttribute('formtarget')) setTimeout(() => { for (const b of e.target.querySelectorAll('button')) b.disabled = true })
 })
 addEventListener('pageshow', (e) => { if (e.persisted) for (const b of document.querySelectorAll('form button')) b.disabled = false })
 
@@ -72,6 +88,27 @@ for (const form of document.querySelectorAll('[data-select]')) {
   form.addEventListener('change', update)
   update()
 }
+
+// Logo : réduit dans le navigateur, puis envoyé avec le formulaire.
+document.querySelector('[data-logo]')?.addEventListener('change', async (e) => {
+  const file = e.target.files[0]
+  if (!file) return
+  const hidden = e.target.form.elements.logo
+  const img = await createImageBitmap(file).catch(() => null)
+  if (!img) { e.target.setCustomValidity('Cette image ne peut pas être lue.'); e.target.reportValidity(); return }
+  e.target.setCustomValidity('')
+  for (const [size, type] of [[400, 'image/png'], [240, 'image/png'], [240, 'image/jpeg'], [160, 'image/jpeg']]) {
+    const k = Math.min(1, size / Math.max(img.width, img.height))
+    const c = Object.assign(document.createElement('canvas'), { width: Math.max(1, img.width * k), height: Math.max(1, img.height * k) })
+    const ctx = c.getContext('2d')
+    if (type === 'image/jpeg') { ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height) }
+    ctx.drawImage(img, 0, 0, c.width, c.height)
+    hidden.value = c.toDataURL(type, 0.8)
+    if (hidden.value.length < 55000) break
+  }
+  e.target.form.querySelector('[formtarget]').click()
+})
+document.querySelector('[data-nologo]')?.addEventListener('click', (e) => { e.target.form.elements.logo.value = ''; e.target.form.querySelector('[formtarget]').click(); e.target.remove() })
 
 const every = (ms, fn) => { const run = async () => { if (!document.hidden) await fn().catch(() => {}); setTimeout(run, ms) }; setTimeout(run, ms) }
 

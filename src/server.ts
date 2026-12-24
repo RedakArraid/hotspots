@@ -9,34 +9,40 @@ import { migrate, pool } from './db.ts'
 import { UserError } from './errors.ts'
 import { html } from './html.ts'
 import { shell } from './layout.ts'
+import { fromApp, speakToApp, wantsJson } from './mobile.ts'
 import agent from './routes/agent.ts'
-import associates, { publicInvitations } from './routes/associates.ts'
+import api from './routes/api.ts'
+import associates from './routes/associates.ts'
 import auth from './routes/auth.ts'
-import clientAccounts from './routes/client-accounts.ts'
-import clientsConnected from './routes/clients-connected.ts'
-import credit from './routes/credit.ts'
+import backoffice from './routes/backoffice.ts'
+import billing from './routes/billing.ts'
+import connected from './routes/connected.ts'
+import comfort from './routes/comfort.ts'
+import customers from './routes/customers.ts'
 import dashboard from './routes/dashboard.ts'
-import exportsRoute from './routes/exports.ts'
-import guides from './routes/guides.ts'
-import notifications from './routes/notifications.ts'
+import importer from './routes/import.ts'
+import legal from './routes/legal.ts'
+import loginEditor from './routes/login-editor.ts'
 import plans from './routes/plans.ts'
+import platform from './routes/platform.ts'
 import portal from './routes/portal.ts'
-import referral from './routes/referral.ts'
+import reports from './routes/reports.ts'
 import routers from './routes/routers.ts'
 import sales from './routes/sales.ts'
 import search from './routes/search.ts'
 import services from './routes/services.ts'
 import settings, { teamSecurity } from './routes/settings.ts'
+import site from './routes/site.ts'
 import support, { team } from './routes/support.ts'
 import tickets from './routes/tickets.ts'
-import vendorPortal from './routes/vendor-portal.ts'
+import vendorApp from './routes/vendor-app.ts'
 import vendors from './routes/vendors.ts'
 import { startWorker } from './worker.ts'
 
 const origin = new URL(config.publicUrl).origin
-const origins = new Set([origin, ...config.extraOrigins])
+const origins = new Set([origin, new URL(config.webUrl).origin, ...config.extraOrigins])
 // Appelés par des routeurs, des prestataires ou des navigateurs captifs, jamais avec une session.
-const NO_SESSION = /^\/(agent|notifications\/|p\/|paiement-fictif\/)/
+const NO_SESSION = /^\/(agent|api\/|notifications\/|p\/|paiement-fictif\/)/
 
 export async function build(): Promise<FastifyInstance> {
   const app = Fastify({ trustProxy: config.trustProxy || false, bodyLimit: 256 * 1024, logger: process.env.LOG === '1', forceCloseConnections: true })
@@ -46,35 +52,32 @@ export async function build(): Promise<FastifyInstance> {
   await app.register(fastifyStatic, { root: fileURLToPath(new URL('../public/', import.meta.url)), prefix: '/public/', maxAge: '7d' })
 
   app.addHook('onRequest', async (req) => {
-    if (req.method !== 'POST' || NO_SESSION.test(req.url)) return
+    if (req.method !== 'POST' || NO_SESSION.test(req.url) || fromApp(req)) return
     // Un autre site ne doit pas pouvoir agir au nom d'une personne connectée.
     if (req.headers.origin ? !origins.has(req.headers.origin) : req.headers['sec-fetch-site'] !== 'same-origin') {
       throw new UserError(`Demande refusée : ouvrez la plateforme à l’adresse ${origin}.`, 403)
     }
   })
   app.addHook('onSend', async (req, reply) => {
-    reply.header('x-content-type-options', 'nosniff').header('referrer-policy', 'same-origin').header('x-frame-options', 'DENY')
+    const frame = req.url.startsWith('/app/page-connexion/apercu')
+    reply.header('x-content-type-options', 'nosniff').header('referrer-policy', 'same-origin').header('x-frame-options', frame ? 'SAMEORIGIN' : 'DENY')
     const type = String(reply.getHeader('content-type') ?? '')
     if (type.startsWith('text/html') && !req.url.startsWith('/agent/')) {
-      reply.header('content-security-policy', "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'")
+      reply.header('content-security-policy', `default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors ${frame ? "'self'" : "'none'"}; base-uri 'none'`)
     }
   })
+  speakToApp(app)
   const failure = (status: number, message: string) => shell('Un problème est survenu', html`<main id="main" class="portal"><h1>${status === 404 ? 'Introuvable' : status < 500 ? 'Vérifiez votre demande' : 'Un problème est survenu'}</h1><p>${message}</p><p><a class="btn" href="/" data-back>Revenir en arrière</a></p></main>`, 'client')
   app.setErrorHandler((err: any, req, reply) => {
     const status = err instanceof UserError ? err.status : err.statusCode ?? 500
-    if (status >= 500 && !(err instanceof UserError)) console.error(req.method, req.url.split('?')[0]!.replace(/^\/(i|mot-de-passe|notifications)\/.*/, '/$1/…'), err)
+    if (status >= 500 && !(err instanceof UserError)) console.error(req.method, req.url.split('?')[0]!.replace(/^\/(i|mot-de-passe|invitation|notifications|vendeur\/acces)\/.*/, '/$1/…'), err)
     const message = err instanceof UserError ? err.message : status === 429 ? 'Trop de demandes. Attendez quelques minutes.' : status < 500 ? 'Cette demande n’est pas valable.' : 'L’erreur a été enregistrée. Réessayez dans un instant.'
+    if (wantsJson(req)) return reply.code(status).send({ error: message })
     return reply.code(status).type('text/html').send(failure(status, message))
   })
-  app.setNotFoundHandler((_req, reply) => reply.code(404).type('text/html').send(failure(404, 'Cette page n’existe pas.')))
+  app.setNotFoundHandler((req, reply) => wantsJson(req) ? reply.code(404).send({ error: 'Cette page n’existe pas.' }) : reply.code(404).type('text/html').send(failure(404, 'Cette page n’existe pas.')))
 
-  for (const routes of [
-    agent, auth, publicInvitations, portal,
-    dashboard, search, clientsConnected, clientAccounts, routers, plans, tickets,
-    vendors, vendorPortal, associates, sales,
-    credit, referral, services, notifications, exportsRoute, guides,
-    settings, support, team, teamSecurity,
-  ]) await app.register(routes)
+  for (const routes of [agent, auth, portal, dashboard, routers, plans, tickets, vendors, sales, settings, support, team, teamSecurity, billing, platform, legal, vendorApp, importer, associates, site, customers, connected, reports, comfort, search, services, loginEditor, backoffice, api]) await app.register(routes)
   return app
 }
 

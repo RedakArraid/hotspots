@@ -2,7 +2,7 @@
  * Routeur simulé : rejoue ce que font wz-agent, wz-tick et wz-login,
  * avec une horloge réglable. Sert aux tests et à la démonstration.
  */
-interface User { profile: string; seconds: number; bytes: number; comment: string; disabled: boolean; password?: string; mac?: string }
+interface User { profile: string; seconds: number; bytes: number; comment: string; disabled: boolean; password: string; mac: string }
 
 export class RouterSim {
   readonly url: string
@@ -10,12 +10,16 @@ export class RouterSim {
   users = new Map<string, User>()
   profiles = new Map<string, string>()
   blocked = new Set<string>()
+  allowed = new Set<string>()
+  /** Profils réservés au premier téléphone. */
+  locked = new Set<string>()
   active = new Map<string, { mac: string; since: number }>()
   pages = 0
   reboots = 0
   batch = ''
   failed = ''
   uptime = 5000
+  agent = 3
   /** Décalage de l'horloge, en secondes. */
   shift = 0
   /** Perd la prochaine réponse, comme une coupure réseau en plein échange. */
@@ -32,17 +36,23 @@ export class RouterSim {
 
   login(code: string, mac: string): boolean {
     const u = this.users.get(code)
-    if (!u || u.disabled || this.blocked.has(mac)) return false
-    if (u.mac && u.mac !== mac) return false
-    if (u.comment.startsWith('wz,N,')) {
-      if (this.profiles.get(u.profile)?.endsWith(' lock')) u.mac = mac
-      u.comment = `wz,A,${this.now() + Number(u.comment.slice(5))},${this.now()},${mac}`
-    }
+    if (this.shut()) return false
+    if (!u || u.disabled || this.blocked.has(mac) || (u.mac && u.mac !== mac)) return false
+    if (this.locked.has(u.profile)) u.mac = mac
+    if (u.comment.startsWith('wz,N,')) u.comment = `wz,A,${this.now() + Number(u.comment.slice(5))},${this.now()},${mac}`
     this.active.set(code, { mac, since: this.now() })
     return true
   }
 
+  /** Plages de fermeture reçues, en minutes UTC plus 1000. */
+  hours = ''
+  shut(): boolean {
+    const m = 1000 + Math.floor(this.now() % 86400 / 60)
+    return this.hours.split(',').filter(Boolean).some((r) => m >= Number(r.slice(0, 4)) && m < Number(r.slice(5, 9)))
+  }
+
   tick(): void {
+    if (this.shut()) this.active.clear()
     for (const [code, u] of this.users) {
       if (/^wz,[AR],/.test(u.comment) && Number(u.comment.slice(5, 15)) <= this.now()) {
         u.disabled = true
@@ -56,7 +66,8 @@ export class RouterSim {
     for (let turn = 0; turn < 60; turn++) {
       const reported = [...this.users].filter(([, u]) => /^wz,[AX],/.test(u.comment)).slice(0, 100).map(([c, u]) => [c, u.comment] as const)
       const body = [
-        ['wz1', this.batch, this.failed, '7.25.3 (stable)', 'RB5009UG+S+IN', this.uptime, 1, 'wifizone.lan', this.active.size].join('|'),
+        ['wz1', this.batch, this.failed, '7.25.3 (stable)', 'RB5009UG+S+IN', this.uptime, 1, 'wifizone.lan', this.active.size, this.agent].join('|'),
+        ...this.readImport(),
         ...reported.map(([c, comment]) => `C|${c}|${comment}`),
         ...[...this.active].map(([c, a]) => `S|${c}|${a.mac}|10.20.0.9|${this.now() - a.since}|1048576|20971520`), '',
       ].join('\n')
@@ -73,30 +84,48 @@ export class RouterSim {
       }
       this.batch = lines[0]!.split('|')[3]!
       for (const line of lines.slice(1, -2)) this.apply(line.split('|'))
-      if (!this.batch && reported.length < 100) return
+      if (!this.batch && reported.length < 100 && this.importFrom < 0) return
     }
+  }
+
+  /** Tickets d'un autre outil, déjà sur le routeur, et profils au format MikhMon. */
+  foreign = new Map<string, { password: string; profile: string; limit?: number; uptime?: number; comment: string }>()
+  foreignProfiles = new Map<string, { rate: string; shared: number; meta: string }>()
+  private importFrom = -1
+  private readImport(): string[] {
+    const from = this.importFrom
+    if (from < 0) return []
+    this.importFrom = -1
+    const all = [...this.foreign].filter(([c]) => !this.users.get(c)?.comment.startsWith('wz,'))
+    return [
+      ...(from ? [] : [...this.foreignProfiles].map(([n, p]) => `Q|${n}|${p.rate}|${p.shared}|${p.meta}`)),
+      ...all.slice(from, from + 100).map(([n, u]) => `U|${n}|${u.password}|${u.profile}|${u.limit ?? 0}||0|${u.uptime ?? 0}|${u.comment}`),
+      `N|${from}|${all.length}`,
+    ]
   }
 
   private apply([, op, x = '', ...v]: string[]): void {
     const u = this.users.get(x)
-    if (op === 'P') this.profiles.set(x, `${v[0]} ${v[1]}${v[2] === '1' ? ' lock' : ''}`)
-    if (op === 'T' && !u) {
-      if (!this.profiles.has(v[0]!)) throw new Error(`profil ${v[0]} absent`)
-      this.users.set(x, { profile: v[0]!, seconds: Number(v[1]), bytes: Number(v[2]), comment: v[3] ? `wz,R,${v[3]},${v[4]},` : `wz,N,${v[1]}`, disabled: false })
+    if (op === 'P') { this.profiles.set(x, `${v[0]} ${v[1]}`); if (v[2] === '1') this.locked.add(x) }
+    if ((op === 'T' && !u) || op === 'E') {
+      const [profile = '', seconds, bytes, end, start, password, mac = '', off] = v
+      if (!this.profiles.has(profile)) throw new Error(`profil ${profile} absent`)
+      let comment = end ? `wz,R,${end},${start},${mac}` : `wz,N,${seconds}`
+      if (!end && u && /^wz,[AR],/.test(u.comment)) comment = u.comment
+      this.users.set(x, { profile, seconds: Number(seconds), bytes: Number(bytes), comment, disabled: off === '1', password: u?.password || this.foreign.get(x)?.password || password || x, mac: mac || u?.mac || '' })
     }
-    if (op === 'A') {
-      if (!this.profiles.has(v[1]!)) throw new Error(`profil ${v[1]} absent`)
-      this.users.set(x, { profile: v[1]!, password: v[0]!, seconds: 0, bytes: Number(v[2]), comment: `wz,C,${v[3] ?? ''},`, disabled: false })
-    }
-    if (op === 'X') {
-      if (u?.comment.startsWith('wz,C,')) this.users.delete(x)
-      this.active.delete(x)
-    }
+    if (op === 'M') this.importFrom = Number(x)
+    if (op === 'S' && u && !u.comment.startsWith('wz,X')) u.disabled = v[0] === '1'
+    if (op === 'F' && u) u.mac = ''
+    if (op === 'F' || (op === 'S' && v[0] === '1')) this.active.delete(x)
     if ((op === 'D' || op === 'C') && u?.comment.startsWith('wz,N,')) this.users.delete(x)
     if (op === 'C' && u && /^wz,[AR],/.test(u.comment)) { u.disabled = true; u.comment = `wz,X${u.comment.slice(4)}` }
     if (op === 'C' || op === 'K') this.active.delete(x)
     if (op === 'B') { this.blocked.add(x); for (const [c, a] of this.active) if (a.mac === x) this.active.delete(c) }
-    if (op === 'U') this.blocked.delete(x)
+    if (op === 'U' || op === 'G') this.blocked.delete(x)
+    if (op === 'G') this.allowed.add(x)
+    if (op === 'U' || op === 'B') this.allowed.delete(x)
+    if (op === 'H') this.hours = x
     if (op === 'L') this.pages++
     if (op === 'R') { this.reboots++; this.uptime = 10 }
   }

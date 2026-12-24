@@ -1,4 +1,5 @@
 import type { FastifyReply, FastifyRequest } from 'fastify'
+import { may, trim } from './access.ts'
 import { config, secure } from './config.ts'
 import type { Row } from './db.ts'
 import { esc, html, raw, type Raw } from './html.ts'
@@ -6,13 +7,13 @@ import { esc, html, raw, type Raw } from './html.ts'
 const VERSION = Date.now().toString(36)
 
 export function flash(reply: FastifyReply, message: string): void {
+  reply.said = message
   reply.setCookie('wz_flash', message, { path: '/', httpOnly: true, sameSite: 'lax', secure, maxAge: 60 })
 }
 
 /** Page HTML complète, sans menu. */
 export function shell(title: string, main: Raw, bodyClass = '', theme = 'auto'): string {
-  const t = ['light', 'dark', 'auto'].includes(theme) ? theme : 'auto'
-  return `<!doctype html><html lang="fr" data-theme="${t}"><head><meta charset="utf-8">
+  return `<!doctype html><html lang="fr" data-theme="${theme}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#1e2870">
 <title>${esc(title)} · ${esc(config.appName)}</title>
@@ -27,213 +28,95 @@ const ICON: Record<string, string> = {
   home: 'M3 11l9-8 9 8v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z',
   ticket: 'M3 7h18v3.5a1.8 1.8 0 0 0 0 3V17H3v-3.5a1.8 1.8 0 0 0 0-3zM14 7v2m0 2v2m0 2v2',
   vendor: 'M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21c0-4.400 3.600-7 8-7s8 2.600 8 7',
-  users: 'M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75',
-  live: 'M5 12.55a11 11 0 0 1 14.08 0M8.53 16.11a6 6 0 0 1 6.95 0M12 20h.01M1.42 9a16 16 0 0 1 21.16 0',
   sales: 'M4 20V11m6 9V4m6 16v-7m5 7H2',
   router: 'M4 14h16v6H4zM8 17h.01M12 14v-3M8.500 7.500a5 5 0 0 1 7 0M6 5a8.500 8.500 0 0 1 12 0',
   plan: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3.500 2',
   online: 'M3 6h18v12H3zM3 10h18M7 15h3',
   log: 'M6 3h12v18H6zM9 8h6M9 12h6M9 16h4',
+  bill: 'M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6',
   help: 'M4 5h16v11H9l-5 4zM9 10h6',
   gear: 'M4 7h9m5 0h2M4 17h2m5 0h9M15.500 9.500a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5zM8.500 19.500a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5z',
+  heart: 'M12 20s-7.500-4.600-7.500-10A4.200 4.200 0 0 1 12 7.400 4.200 4.200 0 0 1 19.500 10c0 5.400-7.500 10-7.500 10z',
+  live: 'M12 13a1 1 0 1 0 0-2 1 1 0 0 0 0 2zM8.500 15.500a5 5 0 0 1 0-7m7 0a5 5 0 0 1 0 7M5.600 18.400a9 9 0 0 1 0-12.800m12.800 0a9 9 0 0 1 0 12.800',
+  team: 'M9 11a3.500 3.500 0 1 0 0-7 3.500 3.500 0 0 0 0 7zM2.500 20c0-3.600 2.900-6 6.500-6s6.500 2.400 6.500 6M16 4.500a3.500 3.500 0 0 1 0 6.500M18 14.500c2.200.8 3.500 2.800 3.500 5.500',
+  bell: 'M6 16v-5a6 6 0 0 1 12 0v5l1.500 2h-15zM10 21h4',
+  page: 'M7 3h10v18H7zM10 8h4M9.500 12h5v3h-5z',
   menu: 'M4 7h16M4 12h16M4 17h16',
-  bell: 'M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.73 21a2 2 0 0 1-3.46 0',
   wallet: 'M3 7a2 2 0 0 1 2-2h14v4H5a2 2 0 0 1-2-2zM3 7v10a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-6H3M16 14h.01',
-  gift: 'M20 12v10H4V12M2 7h20v5H2zM12 22V7M12 7H7.5a2.5 2.5 0 1 1 0-5C11 2 12 7 12 7zM12 7h4.5a2.5 2.5 0 0 0 0-5C13 2 12 7 12 7z',
-  wrench: 'M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z',
-  shield: 'M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z',
-  download: 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3',
   play: 'M6 4l14 8-14 8V4z',
-  search: 'M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM21 21l-4.35-4.35',
+  search: 'M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM21 21l-4.350-4.350',
   plus: 'M12 5v14M5 12h14',
 }
 export const icon = (name: string) =>
-  raw(`<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICON[name] ?? ICON.home}"/></svg>`)
+  raw(`<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICON[name]}"/></svg>`)
 
-type NavItem = [string, string, string]
-type SectionDef = { key: string; nav: NavItem; tabs: [string, string][] }
-
-const ORG_SECTIONS: SectionDef[] = [
-  { key: 'home', nav: ['/app', 'Tableau de bord', 'home'], tabs: [] },
-  {
-    key: 'tickets',
-    nav: ['/app/tickets', 'Tickets', 'ticket'],
-    tabs: [
-      ['/app/tickets', 'Tickets'],
-      ['/app/comptes-clients', 'Comptes clients'],
-      ['/app/clients-connectes', 'Clients connectés'],
-      ['/app/forfaits', 'Forfaits'],
-    ],
-  },
-  {
-    key: 'sales',
-    nav: ['/app/ventes', 'Ventes', 'sales'],
-    tabs: [
-      ['/app/ventes', 'Toutes les ventes'],
-      ['/app/en-ligne', 'Vente en ligne'],
-      ['/app/exports', 'Exports'],
-    ],
-  },
-  {
-    key: 'routers',
-    nav: ['/app/routeurs', 'Routeurs', 'router'],
-    tabs: [
-      ['/app/routeurs', 'Mes routeurs'],
-      ['/app/routeurs/appareils', 'Appareils bloqués'],
-      ['/app/services', 'Services'],
-    ],
-  },
-  {
-    key: 'team',
-    nav: ['/app/vendeurs', 'Équipe', 'vendor'],
-    tabs: [
-      ['/app/vendeurs', 'Vendeurs'],
-      ['/app/associes', 'Associés'],
-    ],
-  },
-  {
-    key: 'account',
-    nav: ['/app/credit', 'Mon compte', 'wallet'],
-    tabs: [
-      ['/app/credit', 'Mon crédit'],
-      ['/app/parrainage', 'Parrainage'],
-      ['/app/reglages', 'Réglages'],
-      ['/app/journal', 'Journal'],
-    ],
-  },
-  {
-    key: 'help',
-    nav: ['/app/aide', 'Aide', 'help'],
-    tabs: [
-      ['/app/aide', 'Assistance'],
-      ['/app/guides', 'Guides'],
-    ],
-  },
+type Item = [href: string, label: string, icon: string]
+/** Menu du gérant : sept entrées, chacune avec ses onglets. Une personne ne voit que ce que son accès permet. */
+const SECTIONS: { label: string; icon: string; tabs: [href: string, label: string][] }[] = [
+  { label: 'Accueil', icon: 'home', tabs: [['/app', 'Accueil'], ['/app/alertes', 'Alertes']] },
+  { label: 'Tickets', icon: 'ticket', tabs: [['/app/tickets', 'Tickets'], ['/app/clients', 'Clients réguliers'], ['/app/connectes', 'Connectés'], ['/app/forfaits', 'Forfaits']] },
+  { label: 'Ventes', icon: 'sales', tabs: [['/app/ventes', 'Toutes les ventes'], ['/app/ventes/analyse', 'Analyse'], ['/app/en-ligne', 'Vente en ligne']] },
+  { label: 'Routeurs', icon: 'router', tabs: [['/app/routeurs', 'Mes routeurs'], ['/app/routeurs/appareils', 'Appareils'], ['/app/page-connexion', 'Page de connexion'], ['/app/services', 'Services']] },
+  { label: 'Équipe', icon: 'team', tabs: [['/app/vendeurs', 'Vendeurs'], ['/app/associes', 'Associés']] },
+  { label: 'Mon compte', icon: 'wallet', tabs: [['/app/abonnement', 'Abonnement'], ['/app/parrainage', 'Parrainage'], ['/app/reglages', 'Réglages'], ['/app/journal', 'Journal'], ['/app/profil', 'Mon accès']] },
+  { label: 'Aide', icon: 'help', tabs: [['/app/aide', 'Assistance'], ['/app/guides', 'Guides']] },
 ]
+const TEAM_NAV: Item[] = [['/equipe', 'Accueil', 'home'], ['/equipe/comptes', 'Comptes', 'vendor'], ['/equipe/aide', 'Demandes', 'help'], ['/equipe/collegues', 'Collègues', 'team'], ['/equipe/plateforme', 'Plateforme', 'plan'], ['/equipe/securite', 'Sécurité', 'gear']]
 
-const TEAM_NAV: NavItem[] = [
-  ['/equipe', 'Comptes', 'vendor'],
-  ['/equipe/versements', 'Versements', 'wallet'],
-  ['/equipe/aide', 'Demandes', 'help'],
-  ['/equipe/securite', 'Sécurité', 'gear'],
-]
-
-const VENDOR_NAV: NavItem[] = [
-  ['/vendeur', 'Tableau de bord', 'home'],
-  ['/vendeur/tickets', 'Mes tickets', 'ticket'],
-  ['/vendeur/ventes', 'Mes ventes', 'sales'],
-  ['/vendeur/versements', 'Mes versements', 'wallet'],
-]
-
-const matchPath = (path: string, href: string) =>
-  path === href || (href !== '/app' && href !== '/vendeur' && href !== '/equipe' && path.startsWith(`${href}/`))
-
-function findOrgSection(path: string): { section?: SectionDef; tab?: string } {
-  let best: { section: SectionDef; tab: string; len: number } | undefined
-  for (const s of ORG_SECTIONS) {
-    if (s.tabs.length === 0) {
-      if (path === s.nav[0]) return { section: s, tab: s.nav[0] }
-      continue
-    }
-    for (const [href] of s.tabs) {
-      if (matchPath(path, href) && (!best || href.length > best.len)) {
-        best = { section: s, tab: href, len: href.length }
-      }
-    }
-  }
-  return best ? { section: best.section, tab: best.tab } : {}
-}
-
-function daysLeftUntil(paidUntil: string | null | undefined): number | null {
-  if (!paidUntil) return null
-  const today = new Date()
-  today.setUTCHours(0, 0, 0, 0)
-  const target = new Date(`${paidUntil}T00:00:00Z`)
-  return Math.round((target.getTime() - today.getTime()) / 86400000)
-}
-
-function formatShortDay(iso: string): string {
-  const [, m, d] = iso.split('-')
-  return `${d}/${m}`
-}
+const longest = (path: string, hrefs: string[]) => hrefs.filter((h) => path === h || (h !== '/app' && h !== '/equipe' && path.startsWith(`${h}/`))).sort((a, b) => b.length - a.length)[0]
 
 export function page(req: FastifyRequest, reply: FastifyReply, title: string, content: Raw, action?: Raw): string {
   const message = req.cookies.wz_flash
   if (message) reply.clearCookie('wz_flash', { path: '/' })
-  const isVendor = req.user?.role === 'vendor'
-  const team = !req.org && !isVendor
-  const path = req.url.split('?')[0]!
-  const orgMatch = !team && !isVendor ? findOrgSection(path) : {}
-  const navItems: NavItem[] = team ? TEAM_NAV : isVendor ? VENDOR_NAV : ORG_SECTIONS.map((s) => s.nav)
-  const simpleCurrent = team || isVendor
-    ? navItems.filter(([href]) => matchPath(path, href)).sort((a, b) => b[0].length - a[0].length)[0]?.[0]
-    : orgMatch.section?.nav[0]
-  const link = ([href, label, ic]: NavItem) =>
-    html`<a href="${href}" ${href === simpleCurrent ? raw('aria-current="page"') : ''}>${icon(ic)}<span>${label}</span></a>`
-
+  const team = !req.org
   const org: Row | undefined = req.org
-  const theme = org?.theme ?? 'auto'
-  const unread = Number(org?.unread_notifs ?? 0)
-  const daysLeft = org && !isVendor ? daysLeftUntil(org.paid_until) : null
-  const expiringSoon = org && !org.suspended && !org.unpaid && daysLeft !== null && daysLeft >= 0 && daysLeft <= 10
-  const homeHref = team ? '/equipe' : isVendor ? '/vendeur' : '/app'
-
-  const mobileTabs: NavItem[] = team || isVendor
-    ? navItems.slice(0, 4)
-    : [
-        ['/app', 'Accueil', 'home'],
-        ['/app/tickets', 'Tickets', 'ticket'],
-        ['/app/clients-connectes', 'Connectés', 'live'],
-        ['/app/ventes', 'Ventes', 'sales'],
-      ]
-  const sectionTabs = orgMatch.section && orgMatch.section.tabs.length > 1 ? orgMatch.section.tabs : []
-
+  const path = req.url.split('?')[0]!
+  const can = (href: string, write = false) => may(req.user, href, write)
+  const mine = (part: Raw) => team ? part : raw(trim(req.user, path, part.s))
+  const sections = team ? [] : SECTIONS.map((s) => ({ ...s, tabs: s.tabs.filter(([href]) => can(href)) })).filter((s) => s.tabs.length)
+  const tab = longest(path, sections.flatMap((s) => s.tabs.map(([href]) => href)))
+  const section = sections.find((s) => s.tabs.some(([href]) => href === tab))
+  const nav: Item[] = team ? TEAM_NAV : sections.map((s) => [s.tabs[0]![0], s.tabs.length > 1 ? s.label : s.tabs[0]![1], s.icon])
+  const current = team ? longest(path, nav.map(([href]) => href)) : section?.tabs[0]![0]
+  const count = (cls: string) => req.unseen ? html`<b class="${cls}">${req.unseen > 99 ? '99+' : req.unseen}</b>` : ''
+  const link = ([href, label, ic]: Item) =>
+    html`<a href="${href}" ${href === current ? raw('aria-current="page"') : ''}>${icon(ic)}<span>${label}</span>${href === '/equipe/aide' ? count('count') : ''}</a>`
+  // En bas de l'écran d'un téléphone : les quatre pages les plus utiles, puis le menu.
+  const quick = (team ? nav.filter(([, label]) => ['Accueil', 'Comptes', 'Demandes', 'Collègues'].includes(label))
+    : ([['/app', 'Accueil', 'home'], ['/app/tickets', 'Tickets', 'ticket'], ['/app/connectes', 'Connectés', 'live'], ['/app/ventes', 'Ventes', 'sales'], ['/app/routeurs', 'Routeurs', 'router']] as Item[]).filter(([href]) => can(href))).slice(0, 4)
+  const here = longest(path, quick.map(([href]) => href))
   reply.type('text/html; charset=utf-8').header('cache-control', 'no-store')
   return shell(title, html`
 <a class="skip" href="#main">Aller au contenu</a>
 <header class="side">
-  <a class="brand" href="${homeHref}"><span class="brand-mark">${icon('live')}</span><span>${config.appName}</span></a>
-  <nav class="links" aria-label="Menu principal">${navItems.map(link)}</nav>
-  <div class="who">
-    <div class="who-name"><b>${req.user?.name ?? org?.name ?? 'Équipe'}</b><small>${isVendor ? 'Vendeur' : org?.name ?? 'Équipe'}</small></div>
-    ${org && req.user?.is_super ? html`<a href="/equipe">Espace équipe</a>` : ''}
-    <form method="post" action="/deconnexion"><button class="linkish">Se déconnecter</button></form>
-  </div>
+  <a class="brand" href="${team ? '/equipe' : '/app'}"><span class="brand-mark">${icon('live')}</span><span>${config.appName}</span></a>
+  <nav class="links" aria-label="Menu principal">${nav.map(link)}</nav>
+  <div class="who"><div class="who-name"><b>${org ? html`<a href="/app/profil">${req.user.name}</a>` : req.user.name}</b><small>${org?.name ?? 'Équipe'}</small></div>
+    ${org && req.user.is_super ? html`<a href="/equipe">Espace équipe</a>` : ''}
+    <form method="post" action="/deconnexion"><button class="linkish">Se déconnecter</button></form></div>
 </header>
 <nav class="tabs" aria-label="Menu mobile">
-  ${mobileTabs.map(([href, label, ic]) => {
-    const active = href === simpleCurrent || (href === '/app/clients-connectes' && matchPath(path, href))
-    return html`<a href="${href}" ${active ? raw('aria-current="page"') : ''}>${icon(ic)}<span>${label}</span></a>`
-  })}
+  ${quick.map(([href, label, ic]) => html`<a href="${href}" ${href === here ? raw('aria-current="page"') : ''}>${icon(ic)}<span>${label}</span></a>`)}
   <button type="button" data-menu aria-expanded="false">${icon('menu')}<span>Menu</span></button>
 </nav>
 <main id="main">
-  ${!team && !isVendor ? html`<div class="topbar">
-    <form method="get" action="/app/recherche" class="top-search" role="search">
-      ${icon('search')}
-      <input name="q" type="search" placeholder="Chercher un code, MAC, vendeur… (/)" aria-label="Recherche rapide" data-quick-search>
-    </form>
-    <div class="topbar-right">
-      <a class="btn small top-cta" href="/app/tickets/nouveau">${icon('plus')}<span>Tickets</span></a>
-      <a class="bell" href="/app/notifications" aria-label="Notifications">${icon('bell')}${unread > 0 ? html`<span class="dot">${unread > 99 ? '99+' : unread}</span>` : ''}</a>
-    </div>
-  </div>` : ''}
-  ${sectionTabs.length ? html`<nav class="section-tabs" aria-label="Sous-menu">${sectionTabs.map(([href, label]) =>
-    html`<a href="${href}" ${href === orgMatch.tab ? raw('aria-current="page"') : ''}>${label}</a>`)}</nav>` : ''}
-  ${expiringSoon ? html`<div class="credit-banner" role="status">
-    <span>Il vous reste <b>${daysLeft === 0 ? 'moins d’un jour' : `${daysLeft} jour${daysLeft > 1 ? 's' : ''}`}</b> de crédit (jusqu’au ${formatShortDay(org!.paid_until)} inclus).</span>
-    <a class="btn quiet small" href="/app/credit">Recharger</a>
-  </div>` : ''}
+  ${team ? '' : html`<div class="topbar">
+    <form method="get" action="/app/recherche" class="top-search" role="search">${icon('search')}<input name="q" type="search" placeholder="Code, client, vendeur, routeur…" aria-label="Chercher partout" title="Touche / pour chercher" data-quick-search></form>
+    <div class="topbar-right">${can('/app/tickets/nouveau', true) ? html`<a class="btn small top-cta" href="/app/tickets/nouveau" aria-label="Créer des tickets">${icon('plus')}<span>Tickets</span></a>` : ''}
+      ${can('/app/alertes') ? html`<a class="bell" href="/app/alertes" aria-label="Alertes">${icon('bell')}${count('count')}</a>` : ''}</div></div>`}
+  ${section && section.tabs.length > 1 ? html`<nav class="section-tabs" aria-label="${section.label}">${section.tabs.map(([href, label]) => html`<a href="${href}" ${href === tab ? raw('aria-current="page"') : ''}>${label}</a>`)}</nav>` : ''}
+  ${org && req.user.is_super ? html`<p class="note wait">Vous êtes dans le compte de ${org.name}, avec son accord. Chaque action est notée dans son journal. <a href="/equipe">Revenir à l’équipe</a></p>` : ''}
+  ${org?.demo ? html`<p class="note wait">Démonstration : routeurs, clients et ventes sont inventés, et rien n’est enregistré. <a href="/inscription">Créer mon compte</a></p>` : ''}
   ${org?.suspended ? html`<p class="note bad">Ce compte est suspendu. Les tickets déjà vendus fonctionnent, mais vous ne pouvez pas en créer.</p>` : ''}
-  ${org?.unpaid && !org.suspended ? html`<p class="note bad">Votre abonnement est terminé. Les tickets déjà créés fonctionnent. <a href="/app/credit">Recharger mon crédit</a></p>` : ''}
+  ${org?.unpaid && !org.suspended ? html`<p class="note bad">Votre abonnement est terminé. Les tickets déjà créés fonctionnent. La vente en ligne est arrêtée.${can('/app/abonnement') ? html` <a href="/app/abonnement">Renouveler</a>` : ''}</p>` : ''}
+  ${org && !org.unpaid && !org.suspended && org.left_d !== null && org.left_d <= 7 && can('/app/abonnement') ? html`<div class="credit-banner"><span>Votre abonnement se termine ${org.left_d === 0 ? 'ce soir' : org.left_d === 1 ? 'demain' : `dans ${org.left_d} jours`}.</span><a class="btn quiet small" href="/app/abonnement">Renouveler</a></div>` : ''}
   ${message ? html`<p class="note ok" role="status">${message}</p>` : ''}
-  <div class="head"><h1>${title}</h1>${action ?? ''}</div>
-  ${content}
-</main>`, 'app', theme)
+  <div class="head"><h1>${title}</h1>${mine(action ?? raw(''))}</div>
+  ${mine(content)}
+</main>`, 'app', req.user.theme)
 }
 
-export const guideLink = (slug: string, minutes: number) =>
-  html`<a class="guide-pill" href="/app/guides#${slug}">${icon('play')}<span>Voir le guide · ${minutes} min</span></a>`
+export const guideLink = (slug: string) => html`<a class="guide-pill" href="/app/guides#${slug}">${icon('play')}<span>Voir le guide</span></a>`
 
 export const field = (label: string, control: Raw, hint?: string | Raw) =>
   html`<label class="field"><span>${label}</span>${control}${hint ? html`<small>${hint}</small>` : ''}</label>`

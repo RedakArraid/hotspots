@@ -4,10 +4,13 @@ name: wifizone-simulateur
 services:
   app:
     build: .
-    ports: ["127.0.0.1:3000:3000"]
+    # Fermé au reste du réseau, sauf avec ADRESSE=<adresse du Mac>, pour l'application mobile : docs/APPLICATION.md
+    ports: ["${ADRESSE:-127.0.0.1}:3000:3000"]
     environment:
       # Adresse de cet ordinateur vue par le routeur virtuel.
       PUBLIC_URL: http://10.0.2.2:3000
+      # Adresse vue par vous, dans les liens d'invitation et de mot de passe.
+      WEB_URL: http://${ADRESSE:-localhost}:3000
       EXTRA_ORIGINS: http://localhost:3000,http://127.0.0.1:3000
       # Clé d'essai publique : ne servez jamais ce fichier en production.
       APP_KEY: "0000000000000000000000000000000000000000000000000000000000000000"

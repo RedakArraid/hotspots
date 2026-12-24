@@ -17,6 +17,9 @@
 /system/scheduler/add name=wz-tick interval=1m start-time=startup policy=read,write,test,policy on-event="/system/script/run wz-tick"
 /system/scheduler/add name=wz-agent interval=10s start-time=startup policy=read,write,test,policy,ftp,reboot on-event="/system/script/run wz-agent"
 
+# Comptes d'une ancienne version, sans date de fin : la plateforme les renvoie comme des tickets
+/ip/hotspot/user/remove [find where comment~"^wz,C,"]
+
 # Pages accessibles avant connexion : la plateforme et le paiement
 /ip/hotspot/walled-garden/remove [find where comment="wifizone" dynamic=no]
 /ip/hotspot/walled-garden/ip/remove [find where comment="wifizone"]

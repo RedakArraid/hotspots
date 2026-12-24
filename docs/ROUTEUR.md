@@ -4,7 +4,9 @@ Il faut RouterOS 7.19 ou plus récent : les versions plus anciennes ne vérifien
 
 ## 1. Avoir un hotspot en place
 
-**Votre routeur a déjà un hotspot** (MikhMon ou autre) : passez à l'étape 2. Vos utilisateurs actuels ne sont pas modifiés. Seules les pages `login.html` et `status.html` sont remplacées.
+**Votre routeur a déjà un hotspot** (MikhMon ou autre) : passez à l'étape 2. Vos utilisateurs actuels ne sont pas modifiés ; ceux de MikhMon s'importent ensuite depuis la page du routeur. Seules les pages `login.html` et `status.html` sont remplacées.
+
+**Votre routeur n'a pas de hotspot** : à l'étape 2, touchez « Créer aussi le hotspot » sur la page qui affiche la ligne. Essayez d'abord sur un appareil sans clients.
 
 **RB5009 et hAP ax3 neufs** : le dossier `routeros/base` contient leur configuration complète.
 
@@ -47,9 +49,9 @@ Après une coupure de courant, un MikroTik peut avoir une mauvaise heure. Les sc
 
 ## Ce qui a été essayé
 
-Sur RouterOS 7.25.3 virtuel (CHR), le 24 décembre 2026 : `rb5009-hotspot.rsc`, l'installation, 300 tickets, la connexion d'un client, la fin d'un ticket pendant que la plateforme était éteinte, un achat avec le paiement fictif, le blocage, la coupure, le redémarrage et `uninstall.rsc`.
+Sur RouterOS 7.25.3 virtuel (CHR), le 24 décembre 2026 : `rb5009-hotspot.rsc`, l'installation, 300 tickets, la connexion d'un client, la fin d'un ticket pendant que la plateforme était éteinte, un achat avec le paiement fictif, le blocage, la coupure, le redémarrage, `uninstall.rsc`, l'import de 131 tickets MikhMon, l'installation guidée sur un routeur vide, la réservation au premier téléphone, la recharge d'un client, la durée illimitée, la page de connexion personnalisée et 100 clients à la fois.
 
-Pas encore essayé : le Wi-Fi du hAP ax3 (seule la syntaxe de `hap-ax3.rsc` est vérifiée), les deux appareils réels, et la liaison en HTTPS avec un vrai certificat.
+Pas encore essayé : le Wi-Fi du hAP ax3 (seule la syntaxe de `hap-ax3.rsc` est vérifiée), le Wi-Fi créé par l'installation guidée, la mise à jour de RouterOS depuis la plateforme, les deux appareils réels, et la liaison en HTTPS avec un vrai certificat. La marche à suivre est dans [ESSAIS.md](ESSAIS.md).
 
 ## En cas de problème
 

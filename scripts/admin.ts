@@ -13,5 +13,5 @@ const user = (await one(pool, `insert into users (email, name, pass_hash, is_sup
   on conflict (email) do update set is_super = true returning id`, email.toLowerCase(), name, await hashPassword(token())))!
 const t = token()
 await run(pool, `insert into password_resets (token_hash, user_id, expires_at) values ($1, $2, now() + interval '24 hours')`, sha256(t), user.id)
-console.log(`Choisissez le mot de passe de ${email} ici (lien valable 24 heures) :\n${config.publicUrl}/mot-de-passe/${t}`)
+console.log(`Choisissez le mot de passe de ${email} ici (lien valable 24 heures) :\n${config.webUrl}/mot-de-passe/${t}`)
 await pool.end()

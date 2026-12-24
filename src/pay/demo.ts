@@ -1,4 +1,3 @@
-import { config } from '../config.ts'
 import { one, pool } from '../db.ts'
 import type { Provider } from './provider.ts'
 
@@ -7,12 +6,12 @@ export const demoResults = new Map<string, 'paid' | 'failed'>()
 
 export const demo: Provider = {
   name: 'Paiement fictif (essais)',
-  async start(_a, r) { return `${config.publicUrl}/paiement-fictif/${r.id}` },
+  async start(_a, r) { return new URL(`/paiement-fictif/${r.id}`, r.returnUrl).href },
   async check(_a, id) {
     const result = demoResults.get(id)
     if (result === 'failed') return { state: 'failed', detail: 'Refusé pendant l’essai' }
     if (result !== 'paid') return { state: 'pending' }
-    const p = (await one(pool, 'select amount, currency from payments where id = $1', id))!
+    const p = (await one(pool, 'select amount, currency from payments where id = $1 union all select amount, currency from bills where id = $1', id))!
     return { state: 'paid', amount: p.amount, currency: p.currency, last4: '0000', ref: 'essai' }
   },
   async verify() { return true },

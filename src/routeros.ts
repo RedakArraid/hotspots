@@ -4,7 +4,7 @@ import { config, secure } from './config.ts'
 
 const file = (name: string) => readFileSync(new URL(`../routeros/agent/${name}`, import.meta.url), 'utf8')
 const tpl = {
-  install: file('install.rsc'), agent: file('wz-agent.rsc'), tick: file('wz-tick.rsc'), login: file('wz-login.rsc'),
+  hotspot: file('hotspot.rsc'), install: file('install.rsc'), agent: file('wz-agent.rsc'), tick: file('wz-tick.rsc'), login: file('wz-login.rsc'),
 }
 
 /** Chaîne RouterOS entre guillemets, au format de /export. */
@@ -14,9 +14,13 @@ export const rosQuote = (s: string) =>
 /** Hôtes que le client doit joindre pour payer avant d'avoir internet. */
 const PAYMENT_HOSTS: Record<string, string[]> = {
   pawapay: ['*.pawapay.io', '*.wave.com'],
+  fedapay: ['*.fedapay.com'],
+  paystack: ['*.paystack.com', '*.paystack.co', '*.wave.com'],
 }
 
-export function installScript(routerToken: string, providers: string[]): string {
+export interface Setup { ports: string[]; ssid: string }
+
+export function installScript(routerToken: string, providers: string[], setup: Setup | null = null): string {
   const cert = secure ? 'check-certificate=yes' : ''
   const host = new URL(config.publicUrl).hostname
   const garden = [
@@ -29,7 +33,8 @@ export function installScript(routerToken: string, providers: string[]): string 
   const fill = (s: string, v: Record<string, string>) => s.replace(/%%([A-Z]+)%%/g, (_, k) => v[k] ?? '')
   // La console RouterOS ne lit que l'ASCII de façon fiable.
   const ascii = (s: string) => s.normalize('NFD').replace(/[^\x20-\x7e\n]/g, '').replace(/[\\"$]/g, '')
-  return fill(tpl.install, {
+  const base = setup ? fill(tpl.hotspot, { APP: ascii(config.appName), PORTS: setup.ports.length ? `{${setup.ports.map((p) => `"${ascii(p)}"`).join(';')}}` : `[:toarray ""]`, SSID: ascii(setup.ssid) }) : ''
+  return base + fill(tpl.install, {
     APP: ascii(config.appName),
     LOGIN: rosQuote(tpl.login),
     TICK: rosQuote(tpl.tick),

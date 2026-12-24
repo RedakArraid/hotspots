@@ -50,12 +50,21 @@ export async function migrate(): Promise<string[]> {
     await db.query('select pg_advisory_xact_lock(7203114)')
     await db.query('create table if not exists migrations (name text primary key, at timestamptz not null default now())')
     const applied = new Set((await many(db, 'select name from migrations')).map((r) => r.name))
-    for (const name of (await readdir(dir)).filter((f) => f.endsWith('.sql')).sort()) {
-      if (applied.has(name)) continue
+    const play = async (name: string) => {
       await db.query(await readFile(new URL(name, dir), 'utf8'))
       await db.query('insert into migrations (name) values ($1)', [name])
       done.push(name)
     }
+    // Base créée par la version « premium », qui avait sa propre migration 002.
+    const convert = applied.has('002_premium.sql') && !applied.has('depuis-premium/apres.sql')
+    if (convert) {
+      if (applied.has('002_abonnements.sql')) {
+        throw new Error('Cette base mélange deux versions incompatibles de la plateforme. Rien n’a été modifié. Restaurez une sauvegarde d’avant le mélange, ou repartez d’une base vide.')
+      }
+      await play('depuis-premium/avant.sql')
+    }
+    for (const name of (await readdir(dir)).filter((f) => f.endsWith('.sql')).sort()) if (!applied.has(name)) await play(name)
+    if (convert) await play('depuis-premium/apres.sql')
   })
   return done
 }

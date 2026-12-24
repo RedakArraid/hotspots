@@ -4,8 +4,8 @@
   "description": "Gestion de zones Wi-Fi payantes pour routeurs MikroTik",
   "start_url": "/app",
   "display": "standalone",
-  "background_color": "#f3f4fa",
-  "theme_color": "#232d6b",
+  "background_color": "#f7f6f2",
+  "theme_color": "#1e2870",
   "icons": [
     {
       "src": "/public/icon.svg",
