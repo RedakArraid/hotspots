@@ -61,7 +61,7 @@ const NAV: [string, string, string][] = [
   ['/app/aide', 'Aide', 'help'],
   ['/app/reglages', 'Réglages', 'gear'],
 ]
-const TEAM_NAV: typeof NAV = [['/equipe', 'Comptes', 'vendor'], ['/equipe/aide', 'Demandes', 'help'], ['/equipe/plateforme', 'Plateforme', 'plan'], ['/equipe/securite', 'Sécurité', 'gear']]
+const TEAM_NAV: typeof NAV = [['/equipe', 'Accueil', 'home'], ['/equipe/comptes', 'Comptes', 'vendor'], ['/equipe/aide', 'Demandes', 'help'], ['/equipe/collegues', 'Collègues', 'team'], ['/equipe/plateforme', 'Plateforme', 'plan'], ['/equipe/securite', 'Sécurité', 'gear']]
 
 export function page(req: FastifyRequest, reply: FastifyReply, title: string, content: Raw, action?: Raw): string {
   const message = req.cookies.wz_flash
@@ -71,7 +71,7 @@ export function page(req: FastifyRequest, reply: FastifyReply, title: string, co
   const path = req.url.split('?')[0]!
   const current = nav.filter(([href]) => path === href || path.startsWith(`${href}/`)).sort((a, b) => b[0].length - a[0].length)[0]?.[0]
   const link = ([href, label, ic]: (typeof NAV)[number]) =>
-    html`<a href="${href}" ${href === current ? raw('aria-current="page"') : ''}>${icon(ic)}<span>${label}</span>${href === '/app/alertes' && req.unseen ? html`<b class="count">${req.unseen > 99 ? '99+' : req.unseen}</b>` : ''}</a>`
+    html`<a href="${href}" ${href === current ? raw('aria-current="page"') : ''}>${icon(ic)}<span>${label}</span>${(href === '/app/alertes' || href === '/equipe/aide') && req.unseen ? html`<b class="count">${req.unseen > 99 ? '99+' : req.unseen}</b>` : ''}</a>`
   const org: Row | undefined = req.org
   reply.type('text/html; charset=utf-8').header('cache-control', 'no-store')
   return shell(title, html`
@@ -85,7 +85,7 @@ export function page(req: FastifyRequest, reply: FastifyReply, title: string, co
     <form method="post" action="/deconnexion"><button class="linkish">Se déconnecter</button></form></div>
 </header>
 <nav class="tabs" aria-label="Menu mobile">
-  ${nav.filter((n) => team || ['Accueil', 'Tickets', 'Vendeurs', 'Routeurs'].includes(n[1])).map(link)}
+  ${nav.filter((n) => ['Accueil', 'Tickets', 'Vendeurs', 'Routeurs', 'Comptes', 'Demandes', 'Collègues'].includes(n[1])).map(link)}
   <button type="button" data-menu aria-expanded="false">${icon('menu')}<span>Menu</span></button>
 </nav>
 <main id="main">

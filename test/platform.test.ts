@@ -609,6 +609,32 @@ test('aide : demande, réponse de l’équipe', async () => {
 
 const team = async () => { const b = new Browser(); await b.go('/connexion', { email: 'equipe@exemple.ci', password: 'motdepasse-equipe', code: '' }); return b }
 
+test('espace équipe : tableau de bord, recherche, collègues', async () => {
+  const boss = await team()
+  assert.match((await boss.go('/equipe')).text, /Tableau de bord.*Nouveaux gérants/s)
+  assert.match((await boss.go('/equipe/comptes?q=awa@exemple')).text, /script&#62;alert/)
+  assert.match((await boss.go('/equipe/comptes?q=introuvable')).text, /Aucun compte ne correspond/)
+  for (const s of ['paid', 'trial', 'soon', 'ended', 'free', 'suspended', '%27']) assert.equal((await boss.go(`/equipe/comptes?etat=${s}&q=%25`)).status, 200)
+  assert.equal((await awa.go('/equipe/collegues')).status, 404)
+  assert.equal((await awa.go('/equipe/collegues', { email: 'pirate@exemple.ci' })).status, 404)
+
+  const link = /\/invitation\/[\w-]+/.exec((await boss.go('/equipe/collegues', { email: 'Collegue@exemple.ci' })).text)![0]
+  const mate = new Browser()
+  assert.match((await mate.go(link)).text, /Rejoindre l’équipe/)
+  assert.equal((await mate.go(link, { name: 'Koffi', password: 'motdepasse-collegue' })).url, '/equipe')
+  assert.equal((await mate.go(link)).status, 404, 'le lien sert une fois')
+  const idOf = async (email: string) => (await one(pool, 'select id from users where email = $1', email))!.id
+  const me = await idOf('equipe@exemple.ci'), him = await idOf('collegue@exemple.ci')
+  assert.equal((await boss.go(`/equipe/collegues/${me}/retirer`, {})).status, 400)
+  assert.equal((await boss.go(`/equipe/collegues/${await idOf('awa@exemple.ci')}/retirer`, {})).status, 404, 'un gérant n’est pas un collègue')
+  // Chacun retire l'autre au même instant : il doit rester quelqu'un.
+  await run(pool, `update users set is_super = false where email = 'depanne@exemple.ci'`)
+  await Promise.all([boss.go(`/equipe/collegues/${him}/retirer`, {}), mate.go(`/equipe/collegues/${me}/retirer`, {})])
+  assert.equal((await one(pool, 'select count(*) n from users where is_super'))!.n, 1)
+  await run(pool, `insert into users (email, name, pass_hash, is_super) select 'equipe@exemple.ci', 'Mariam', $1, true where not exists (select 1 from users where email = 'equipe@exemple.ci')`, await (await import('../src/crypto.ts')).hashPassword('motdepasse-equipe'))
+  await run(pool, `delete from users where email in ('collegue@exemple.ci', 'depanne@exemple.ci')`)
+})
+
 test('abonnement : prix, paiement, prolongation et conversion des jours', async () => {
   const { addMonths, newEnd, today } = await import('../src/billing.ts')
   assert.equal(addMonths('2027-01-31', 1), '2027-02-28')
@@ -634,6 +660,7 @@ test('abonnement : prix, paiement, prolongation et conversion des jours', async 
   const org = (await one(pool, `select * from orgs where name like '%script%'`))!
   assert.deepEqual([org.paid_until, org.max_routers, org.billed], [addMonths(today(), 3), 2, true])
   assert.match((await awa.go('/app/abonnement')).text, /Prolonger/)
+  assert.match((await boss.go('/equipe')).text, /21.000 F/)
   const other = await signup('curieux@exemple.ci')
   assert.equal((await other.go(`/app/abonnement/${id}`)).status, 404)
 })

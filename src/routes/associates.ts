@@ -50,7 +50,7 @@ export default async function (app: FastifyInstance) {
       await run(db, `insert into user_invites (token_hash, org_id, email, role, router_ids, expires_at) values ($1, $2, $3, $4, $5, now() + interval '7 days')`, sha256(t), req.org.id, email, r.role, r.routers)
       await log(db, req.org.id, req.user.email, `Invitation créée pour ${email} : ${ROLES[r.role]![0].toLowerCase()}.`)
     })
-    const link = `${config.publicUrl}/invitation/${t}`
+    const link = `${config.webUrl}/invitation/${t}`
     const message = `${req.user.name} vous invite à gérer « ${req.org.name} » sur ${config.appName}. Ouvrez ce lien pour choisir votre mot de passe : ${link}`
     if (mailReady) sendMail(email, `Invitation à gérer ${req.org.name}`, `Bonjour,\n\n${message}\n\nCe lien sert une fois et expire dans 7 jours.`).catch((e) => console.error('Invitation non envoyée :', e.message))
     return page(req, reply, 'Invitation créée', html`<section class="card"><p>${mailReady ? `Un e-mail part vers ${email}. Vous pouvez aussi envoyer ce lien vous-même.` : `Envoyez ce lien à ${email}.`} Il sert une fois et expire dans 7 jours.</p>

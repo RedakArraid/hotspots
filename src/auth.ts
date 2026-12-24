@@ -11,7 +11,7 @@ declare module 'fastify' {
     org: Row
     /** Routeurs que la personne peut voir. null : tous. */
     scope: number[] | null
-    /** Alertes pas encore lues. */
+    /** Alertes pas encore lues, ou demandes en attente dans l'espace équipe. */
     unseen: number
   }
 }
@@ -72,6 +72,7 @@ export async function requireTeam(req: FastifyRequest, reply: FastifyReply) {
   if (!user) return reply.redirect('/connexion')
   if (!user.is_super) throw new UserError('Page introuvable.', 404)
   req.user = user
+  req.unseen = (await one(pool, `select count(*) n from (select 1 from support_requests where status = 'open' limit 100) x`))!.n
 }
 
 export const currentUser = load
