@@ -1,4 +1,4 @@
-import type { FastifyInstance } from 'fastify'
+import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { config } from '../config.ts'
 import { one, many, pool, type Row } from '../db.ts'
 import { UserError } from '../errors.ts'
@@ -41,9 +41,13 @@ export default async function (app: FastifyInstance) {
       ${router.login_host ? html`<p><a href="http://${router.login_host}/login">J’ai déjà un code</a></p>` : ''}`))
   })
 
-  app.post('/p/:slug/acheter', { config: { rateLimit: { max: 20, timeWindow: '10 minutes' } } }, async (req, reply) => {
+  // Les clients d'un site partagent la même adresse internet : la limite se compte par appareil.
+  const perDevice = { hook: 'preHandler', timeWindow: '10 minutes', keyGenerator: (req: FastifyRequest) => `${req.ip}|${cleanMac(body(req).mac) ?? ''}`, max: (req: FastifyRequest) => (cleanMac(body(req).mac) ? 20 : 300) } as const
+  app.post('/p/:slug/acheter', { config: { rateLimit: perDevice } }, async (req, reply) => {
     const { router, org } = await bySlug((req.params as any).slug)
     const b = body(req)
+    const recent = (await one(pool, `select count(*) n from payments where router_id = $1 and created_at > now() - interval '10 minutes'`, router.id))!.n
+    if (recent >= 1000) throw new UserError('Trop d’achats en cours sur ce site. Réessayez dans quelques minutes.', 429)
     const plan = found(await one(pool, 'select * from plans where id = $1 and org_id = $2 and archived_at is null and online and price > 0', id(b.plan), org.id))
     const choices = payChoices(org, router)
     const pay = choices.length > 1 ? choices.find((a) => a.provider === b.pay) : choices[0]

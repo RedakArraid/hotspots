@@ -213,6 +213,9 @@ test('plusieurs prestataires : le client choisit, chaque paiement est vérifié 
 
 test('paiement dont la notification se perd, prestataire en panne, page abandonnée', async () => {
   const slug = (await one(pool, 'select slug from routers where id = $1', routerId))!.slug
+  // Une centaine de clients derrière la même adresse internet, chacun avec son appareil.
+  const crowd = await Promise.all(Array.from({ length: 60 }, (_, i) => new Browser().go(`/p/${slug}/acheter`, { plan: '0', mac: `02:00:00:00:99:${i.toString(16).padStart(2, '0')}` })))
+  assert.ok(crowd.every((x) => x.status !== 429))
   const buy = async () => { await new Browser().go(`/p/${slug}/acheter`, { plan: String(planId), mac: '' }); return pawa.pages.at(-1).depositId as string }
   const [lost, left] = [await buy(), await buy()]
   pawa.deposits.set(lost, { depositId: lost, status: 'COMPLETED', amount: '500', currency: 'XOF' })
