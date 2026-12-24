@@ -56,6 +56,16 @@ export async function exchange(db: Db, router: Row, body: string): Promise<strin
     }
   }
 
+  // Volume par ticket. Le compteur du routeur repart de zéro à chaque connexion.
+  if (active.length) {
+    await run(db, `update tickets t set bytes_done = t.bytes_done + case when x.b < t.bytes_last then t.bytes_last else 0 end, bytes_last = x.b
+      from (select code, sum(up + down)::bigint b from jsonb_to_recordset($2::jsonb) a(code text, up bigint, down bigint) group by code) x
+      where t.org_id = $1 and t.code = x.code and t.bytes_last <> x.b`, router.org_id, JSON.stringify(active))
+  }
+
+  await run(db, `insert into router_hours (router_id, hour, peak) values ($1, date_trunc('hour', now()), $2)
+    on conflict (router_id, hour) do update set peak = excluded.peak where router_hours.peak < excluded.peak`, router.id, int(total))
+
   await receiveImport(db, router, lines)
 
   const now = Date.now()

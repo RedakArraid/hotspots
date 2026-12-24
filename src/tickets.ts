@@ -1,6 +1,7 @@
 import { ticketCode } from './crypto.ts'
 import { many, one, run, type Db, type Row } from './db.ts'
 import { UserError } from './errors.ts'
+import { FOREVER } from './format.ts'
 import { pushFor, pushTickets, replaceTicket } from './ops.ts'
 
 export const MAX_BATCH = 1000
@@ -45,6 +46,38 @@ export async function createVendorTicket(db: Db, plan: Row, routerId: number, ve
   return t!
 }
 
+/** Identifiant permanent d'un client régulier. Sans `code`, il est tiré au sort. */
+export async function createCustomerTicket(db: Db, plan: Row, routerId: number, code: string, password: string, everywhere: boolean): Promise<Row> {
+  let t: Row | undefined
+  if (code) {
+    t = await one(db, `insert into tickets (org_id, router_id, plan_id, code, password, price, duration_s, quota_mb, everywhere)
+      values ($1, $2, $3, $4, $5, $6, $7, $8, $9) on conflict (org_id, code) do nothing returning *`, plan.org_id, routerId, plan.id, code, password || null, plan.price, plan.duration_s, plan.quota_mb, everywhere)
+    if (!t) throw new UserError('Cet identifiant est déjà pris. Choisissez-en un autre.')
+  } else {
+    [t] = await insertTickets(db, plan, routerId, 1, STYLE, { everywhere })
+    if (password) await run(db, 'update tickets set password = $2 where id = $1', t!.id, password)
+  }
+  await pushTickets(db, 'id', t!.id)
+  return t!
+}
+
+/** Ajoute un forfait à un client régulier. La vente compte tout de suite, le volume repart de zéro. */
+export async function recharge(db: Db, customer: Row, plan: Row, author: string): Promise<void> {
+  const t = (await one(db, 'select * from tickets where id = $1 for update', customer.ticket_id))!
+  if (t.status === 'deleted') throw new UserError('Cet identifiant a été supprimé. Créez une nouvelle fiche.')
+  const running = t.status === 'active' && t.expires_at > new Date()
+  await run(db, `update tickets set plan_id = $2, quota_mb = $3, cut = false, bytes_done = 0, bytes_last = 0,
+      status = case when status = 'new' then 'new' else 'active' end,
+      duration_s = case when status = 'new' then least(duration_s + $4::bigint, ${FOREVER}) else $4::bigint end,
+      activated_at = case when status = 'new' or $5::boolean then activated_at else now() end,
+      expires_at = case when status = 'new' then null when $5::boolean then expires_at + make_interval(secs => $4::bigint) else now() + make_interval(secs => $4::bigint) end
+    where id = $1`, t.id, plan.id, plan.quota_mb, plan.duration_s, running)
+  const r = (await one(db, 'insert into recharges (customer_id, plan_id, amount, author) values ($1, $2, $3, $4) returning id', customer.id, plan.id, plan.price, author))!
+  await run(db, `insert into sales (org_id, router_id, plan_id, ticket_id, channel, amount, sold_at, recharge_id) values ($1, $2, $3, $4, 'direct', $5, now(), $6)`,
+    t.org_id, t.router_id, plan.id, t.id, plan.price, r.id)
+  await replaceTicket(db, t.id, true)
+}
+
 /** Ticket acheté en ligne : la vente est enregistrée tout de suite. */
 export async function createPaidTicket(db: Db, payment: Row): Promise<Row> {
   const plan = (await one(db, 'select * from plans where id = $1', payment.plan_id))!
@@ -76,7 +109,7 @@ export async function activate(db: Db, router: Row, code: string, start: number,
   await run(db, `insert into sales (org_id, router_id, plan_id, vendor_id, ticket_id, channel, amount, commission, sold_at)
     select $1, $2, $3, $4, $5, case when $4::bigint is null then 'direct' else 'vendor' end, $6::bigint,
       coalesce((select floor($6::bigint * commission_pct / 100) from vendors where id = $4), 0), $7
-    on conflict (ticket_id) do nothing`,
+    on conflict (ticket_id) where recharge_id is null do nothing`,
   t.org_id, t.router_id, t.plan_id, t.vendor_id, t.id, t.price, t.activated_at)
 }
 

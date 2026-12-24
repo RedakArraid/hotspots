@@ -29,15 +29,25 @@ export async function demoUser(): Promise<Row> {
         insert into tickets (org_id, router_id, plan_id, vendor_id, code, price, duration_s, status, activated_at, expires_at, synced_at, created_at)
         select $1, r, p.id, v, substr(md5(random()::text || i), 1, 8), p.price, p.duration_s, case when at + make_interval(secs => p.duration_s) < now() then 'expired' else 'active' end,
           at, at + make_interval(secs => p.duration_s), at, at - interval '1 day'
-        from (select i, now() - make_interval(days => (random() * 59)::int) - make_interval(mins => (power(random(), 2) * 900)::int) as at,
+        from (select i, date_trunc('day', now()) - make_interval(days => (random() * 59)::int) + make_interval(mins => (420 + 480 * (random() + random()))::int) as at,
             ($2::bigint[])[1 + floor(random() * 3)::int] r, ($3::bigint[])[1 + floor(power(random(), 1.8) * 5)::int] pid,
-            case when random() < 0.7 then ($4::bigint[])[1 + floor(random() * 3)::int] end v from generate_series(1, 1500) i) x join plans p on p.id = x.pid
+            case when random() < 0.7 then ($4::bigint[])[1 + floor(random() * 3)::int] end v from generate_series(1, 1500) i) x join plans p on p.id = x.pid where at < now()
         on conflict do nothing returning *)
       insert into sales (org_id, router_id, plan_id, vendor_id, ticket_id, channel, amount, commission, sold_at)
       select org_id, router_id, plan_id, vendor_id, id, case when vendor_id is null then 'direct' else 'vendor' end, price, case when vendor_id is null then 0 else price / 10 end, activated_at from made`,
     org.id, routers.map((r) => r.id), plans.map((p) => p.id), vendors.map((v) => v.id))
     for (const v of vendors) await run(db, `insert into vendor_payments (org_id, vendor_id, amount, note, created_at)
       select $1, $2, greatest(1, sum(amount - commission) * 9 / 10), 'Versement', now() - interval '2 days' from sales where vendor_id = $2`, org.id, v.id)
+    await run(db, `insert into router_hours (router_id, hour, peak) select r, h, greatest(0, 2 + 14 * sin((extract(hour from h) - 9) * pi() / 15) + random() * 5)::int
+      from unnest($1::bigint[]) r, generate_series(date_trunc('hour', now()) - interval '28 days', now(), '1 hour') h`, routers.map((r) => r.id))
+    await run(db, `update routers set monthly_cost = 25000 where org_id = $1`, org.id)
+    // Un tiers des appareils fictifs revient plusieurs fois.
+    await run(db, `update tickets set mac = (select '02:00:00:00:' || upper(substr(h, 1, 2) || ':' || substr(h, 3, 2)) from (select lpad(to_hex(floor(power(random(), 1.6) * 1100)::int + (id - id)::int), 4, '0') h) x), bytes_done = (100 + random() * 900)::bigint * 1048576 where org_id = $1 and activated_at is not null`, org.id)
+    for (const [i, name] of ['Aminata', 'Bakary', 'Salon Élégance'].entries()) {
+      const t = (await one(db, `insert into tickets (org_id, router_id, plan_id, code, price, duration_s, status, activated_at, expires_at, synced_at)
+        values ($1, $2, $3, $4, 5000, 2592000, 'active', now() - interval '28 days' + make_interval(days => $5), now() + interval '2 days' + make_interval(days => $5), now()) returning id`, org.id, routers[i % 2]!.id, plans[4]!.id, `client-${i + 1}`, i * 6))!
+      await run(db, 'insert into customers (org_id, ticket_id, name) values ($1, $2, $3)', org.id, t.id, name)
+    }
     await tick(db, org.id)
     return user
   })

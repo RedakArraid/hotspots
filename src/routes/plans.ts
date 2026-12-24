@@ -3,24 +3,25 @@ import { log } from '../audit.ts'
 import { requireOrg } from '../auth.ts'
 import { many, one, pool, run, tx, type Row } from '../db.ts'
 import { UserError } from '../errors.ts'
-import { duration, money, plural, speed } from '../format.ts'
+import { duration, FOREVER, money, plural, speed } from '../format.ts'
 import { html, raw } from '../html.ts'
 import { amount, body, found, id, integer, text } from '../input.ts'
 import { badge, empty, field, flash, options, page } from '../layout.ts'
 import { planLine, pushAll } from '../ops.ts'
 
 export const UNITS: [number, string][] = [[60, 'minutes'], [3600, 'heures'], [86400, 'jours']]
+const CHOICES: [number, string][] = [...UNITS, [FOREVER, 'sans limite de temps']]
 
 /** La plus grande unité qui tombe juste. */
-export const unitOf = (s: number) => (s % 86400 === 0 ? 86400 : s % 3600 === 0 ? 3600 : 60)
+export const unitOf = (s: number) => (s >= FOREVER ? FOREVER : s % 86400 === 0 ? 86400 : s % 3600 === 0 ? 3600 : 60)
 
 const form = (org: Row, p?: Row) => {
   const unit = p ? unitOf(p.duration_s) : 3600
   return html`<form method="post" class="form card">
     ${field('Nom', html`<input name="name" value="${p?.name ?? ''}" required maxlength="40" placeholder="Journée">`)}
     ${field(`Prix (${org.currency})`, html`<input name="price" inputmode="decimal" value="${p ? p.price / 10 ** org.decimals : ''}" required>`, p ? 'Le nouveau prix vaut pour les prochains tickets. Ceux déjà créés gardent le leur.' : undefined)}
-    <fieldset class="pair"><legend>Durée</legend><input name="duration" aria-label="Nombre" inputmode="numeric" value="${p ? p.duration_s / unit : '24'}" required><select name="unit" aria-label="Unité">${options(UNITS, unit)}</select>
-      <small>Elle démarre à la première connexion et court même si le client se déconnecte.</small></fieldset>
+    <fieldset class="pair"><legend>Durée</legend><input name="duration" aria-label="Nombre" inputmode="numeric" value="${p ? p.duration_s / unit : '24'}"><select name="unit" aria-label="Unité">${options(CHOICES, unit)}</select>
+      <small>Elle démarre à la première connexion et court même si le client se déconnecte. Sans limite de temps, fixez plutôt un volume maximum.</small></fieldset>
     <fieldset class="pair"><legend>Vitesse par ticket (Mbit/s)</legend>
       <label>Réception<input name="down" inputmode="decimal" value="${p ? p.down_kbps / 1000 : '5'}" required></label>
       <label>Envoi<input name="up" inputmode="decimal" value="${p ? p.up_kbps / 1000 : '2'}" required></label></fieldset>
@@ -34,9 +35,9 @@ const form = (org: Row, p?: Row) => {
 function read(req: FastifyRequest) {
   const b = body(req)
   const unit = Number(b.unit)
-  if (!UNITS.some(([s]) => s === unit)) throw new UserError('Choisissez une unité de durée.')
-  const seconds = integer(b, 'duration', 'Durée', 1, 100000) * unit
-  if (seconds < 300 || seconds > 366 * 86400) throw new UserError('La durée va de 5 minutes à 366 jours.')
+  if (!CHOICES.some(([s]) => s === unit)) throw new UserError('Choisissez une unité de durée.')
+  const seconds = unit === FOREVER ? FOREVER : integer(b, 'duration', 'Durée', 1, 100000) * unit
+  if (seconds < 300 || (seconds > 366 * 86400 && seconds !== FOREVER)) throw new UserError('La durée va de 5 minutes à 366 jours.')
   const kbps = (name: string, label: string) => {
     const v = Math.round(Number(String(b[name] ?? '').replace(',', '.')) * 1000)
     if (!(v >= 64 && v <= 1_000_000)) throw new UserError(`« ${label} » doit être entre 0,064 et 1 000 Mbit/s.`)
@@ -54,12 +55,14 @@ export default async function (app: FastifyInstance) {
   app.addHook('preHandler', requireOrg)
 
   app.get('/app/forfaits', async (req, reply) => {
-    const list = await many(pool, 'select * from plans where org_id = $1 and archived_at is null order by price, id', req.org.id)
+    const all = await many(pool, 'select * from plans where org_id = $1 order by price, id', req.org.id)
+    const list = all.filter((p) => !p.archived_at), gone = all.filter((p) => p.archived_at)
     const add = html`<a class="btn" href="/app/forfaits/nouveau">Créer un forfait</a>`
-    return page(req, reply, 'Forfaits', list.length ? html`<div class="plans">${list.map((p) => html`<a class="ticket" href="/app/forfaits/${p.id}">
+    return page(req, reply, 'Forfaits', html`${list.length ? html`<div class="plans">${list.map((p) => html`<a class="ticket" href="/app/forfaits/${p.id}">
       <strong>${money(p.price, req.org as any)}</strong><b>${p.name}</b><span>${duration(p.duration_s)} · ${speed(p.down_kbps)}</span>
       <span>${plural(p.devices, 'appareil')}${p.quota_mb ? ` · ${p.quota_mb.toLocaleString('fr-FR')} Mo` : ''}</span>${p.online ? badge('off', 'Aussi en ligne') : ''}</a>`)}</div>`
-      : empty('Aucun forfait', 'Un forfait fixe le prix, la durée et la vitesse des tickets que vous vendez.', add), list.length ? add : undefined)
+      : empty('Aucun forfait', 'Un forfait fixe le prix, la durée et la vitesse des tickets que vous vendez.', add)}
+      ${gone.length ? html`<details><summary>Forfaits retirés (${gone.length})</summary><ul class="rows card">${gone.map((p) => html`<li><div><b>${p.name}</b><small>${money(p.price, req.org as any)} · ${duration(p.duration_s)}</small></div><form method="post" action="/app/forfaits/${p.id}/reactiver"><button class="btn quiet">Remettre en vente</button></form></li>`)}</ul></details>` : ''}`, list.length ? add : undefined)
   })
 
   app.get('/app/forfaits/nouveau', async (req, reply) => page(req, reply, 'Créer un forfait', form(req.org)))
@@ -91,6 +94,15 @@ export default async function (app: FastifyInstance) {
       await log(db, req.org.id, req.user.email, `Forfait « ${old.name} » modifié${p.price !== old.price ? ` : ${money(old.price, req.org as any)} devient ${money(p.price, req.org as any)}` : ''}.`)
     })
     flash(reply, 'Forfait modifié. La vitesse et le nombre d’appareils changent aussi pour les tickets déjà créés.')
+    return reply.redirect('/app/forfaits')
+  })
+  app.post('/app/forfaits/:id/reactiver', async (req, reply) => {
+    await tx(async (db) => {
+      const p = found(await one(db, 'update plans set archived_at = null where id = $1 and org_id = $2 and archived_at is not null returning *', id((req.params as any).id), req.org.id))
+      await pushAll(db, req.org.id, planLine(p))
+      await log(db, req.org.id, req.user.email, `Forfait « ${p.name} » remis en vente.`)
+    })
+    flash(reply, 'Le forfait est de nouveau en vente.')
     return reply.redirect('/app/forfaits')
   })
   app.post('/app/forfaits/:id/archiver', async (req, reply) => {

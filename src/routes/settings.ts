@@ -102,6 +102,7 @@ export default async function (app: FastifyInstance) {
         ${field('Rendre le temps', html`<select name="credit">${options([['', 'Seulement quand je le demande'], ['5', 'Dès 5 minutes de coupure'], ['15', 'Dès 15 minutes'], ['30', 'Dès 30 minutes'], ['60', 'Dès 1 heure'], ['180', 'Dès 3 heures']], o.credit_min ?? '')}</select>`, 'La plateforme voit seulement que le routeur ne répond plus. Elle ne sait pas si un client était connecté à cet instant.')}
         <button class="btn">Enregistrer</button></form>
       <p>Votre mot de passe et la double vérification sont dans <a href="/app/profil">Mon accès</a>. Pour donner un accès à quelqu’un d’autre, ouvrez <a href="/app/associes">Associés</a>.</p>
+      <section class="card"><h2>Vos données</h2><p>Un classeur Excel avec tout le compte : ventes, tickets, clients, vendeurs, versements, forfaits, routeurs et journal. Il contient des codes encore valables et des numéros de téléphone : gardez-le en lieu sûr.</p><a class="btn quiet" href="/app/export">Télécharger mes données</a></section>
       <section class="card" id="regles"><h2>Règles : ${def?.name}</h2>${def?.rules ? html`<ul>${def.rules.map((r) => html`<li>${r}</li>`)}</ul><p class="muted">Information générale relevée en décembre 2026, à confirmer auprès de l’${def.regulator}. Ce n’est pas un avis juridique.</p>` : html`<p>Les règles de ce pays n’ont pas été étudiées. Renseignez-vous auprès du régulateur des télécoms avant de vendre au public.</p>`}</section>`)
   })
   app.post('/app/reglages', async (req, reply) => {

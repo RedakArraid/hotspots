@@ -4,7 +4,7 @@ import { log } from '../audit.ts'
 import { mustBeActive, requireOrg } from '../auth.ts'
 import { many, one, pool, run, tx, type Row } from '../db.ts'
 import { UserError } from '../errors.ts'
-import { duration, money, plural, when } from '../format.ts'
+import { duration, FOREVER, money, plural, volume, when } from '../format.ts'
 import { html, raw, type Raw } from '../html.ts'
 import { body, found, id, ids, integer, query, text } from '../input.ts'
 import { badge, empty, field, flash, options, page, pager, shell } from '../layout.ts'
@@ -35,7 +35,7 @@ const table = (list: Row[], org: Row) => html`<form method="post" action="/app/t
   <div class="scroll"><table><thead><tr><th><input type="checkbox" data-all aria-label="Tout cocher"></th><th>Code</th><th>État</th><th>Forfait</th><th>Vendeur</th><th>Routeur</th><th>Première connexion</th><th>Fin</th><th class="n">Prix</th></tr></thead><tbody>
   ${list.map((t) => html`<tr><td>${t.status === 'new' && !t.payment_id ? html`<input type="checkbox" name="ids" value="${t.id}" aria-label="Cocher ${t.code}">` : ''}</td>
     <td class="code"><a href="/app/tickets/${t.id}"><b>${t.code}</b></a></td><td>${statusBadge(t)}${t.status === 'new' && !t.synced_at ? html` <small>en route vers le routeur</small>` : ''}</td>
-    <td>${t.plan}</td><td>${t.payment_id ? 'En ligne' : t.vendor}</td><td>${routerOf(t)}</td><td>${when(t.activated_at, t.timezone)}</td><td>${when(t.expires_at, t.timezone)}
+    <td>${t.plan}</td><td>${t.payment_id ? 'En ligne' : t.vendor}</td><td>${routerOf(t)}</td><td>${when(t.activated_at, t.timezone)}</td><td>${t.duration_s >= FOREVER ? 'Sans limite' : when(t.expires_at, t.timezone)}
       ${t.status === 'active' ? html`<button class="linkish bad" formaction="/app/tickets/${t.id}/couper" data-ask="Couper le ticket ${t.code} ? Le client perd le temps restant.">Couper</button>` : ''}</td><td class="n">${money(t.price, org as any)}</td></tr>`)}
   </tbody></table></div>
   <div class="selection"><button class="btn danger" disabled>Supprimer les tickets cochés</button></div></form>`
@@ -55,7 +55,7 @@ export default async function (app: FastifyInstance) {
     const pageNo = Math.max(1, Number(q.page) || 1)
     const filters = { status: Object.hasOwn(STATUS, q.etat ?? '') ? q.etat! : '', router: Number(q.routeur) || 0, vendor: Number(q.vendeur) || 0, batch: Number(q.lot) || 0 }
     const filtered = !!(search || filters.status || filters.router || filters.vendor || filters.batch)
-    const [batches, list, routers, vendors] = await Promise.all([
+    const [batches, list, routers, vendors, stock] = await Promise.all([
       filtered ? [] : many(pool, `select b.*, p.name plan, r.name router, r.timezone, v.name vendor,
           (select count(*) from tickets t where t.batch_id = b.id and t.status = 'new') left_n
         from batches b join plans p on p.id = b.plan_id join routers r on r.id = b.router_id left join vendors v on v.id = b.vendor_id
@@ -68,6 +68,8 @@ export default async function (app: FastifyInstance) {
       req.org.id, search.replace(/[%_\\]/g, '\\$&'), filters.status, filters.router, filters.vendor, filters.batch, (pageNo - 1) * PER_PAGE, macSearch(search), req.scope) : [],
       many(pool, 'select id, name from routers where org_id = $1 and deleted_at is null and ($2::bigint[] is null or id = any($2)) order by name', req.org.id, req.scope),
       many(pool, 'select id, name from vendors where org_id = $1 and archived_at is null order by name', req.org.id),
+      filtered || pageNo > 1 ? [] : many(pool, `select p.name plan, case when t.everywhere then 'Tous les routeurs' else r.name end router, count(*) n, count(*) filter (where t.vendor_id is not null) held from tickets t join plans p on p.id = t.plan_id join routers r on r.id = t.router_id
+        where t.org_id = $1 and t.status = 'new' and not t.suspended and t.payment_id is null and ($2::bigint[] is null or t.router_id = any($2)) group by p.id, 2 order by p.price, p.id, 2`, req.org.id, req.scope),
     ])
     const params = new URLSearchParams(Object.entries(q).filter(([, v]) => v) as [string, string][])
     const add = html`<a class="btn" href="/app/tickets/nouveau">Créer des tickets</a>`
@@ -79,7 +81,7 @@ export default async function (app: FastifyInstance) {
         <select name="vendeur" aria-label="Vendeur">${options([['', 'Tous les vendeurs'], ...vendors.map((v) => [v.id, v.name] as [number, string])], filters.vendor || '')}</select>
         <button class="btn quiet">Filtrer</button>${filtered ? html`<a href="/app/tickets">Effacer les filtres</a>` : ''}</form>
       ${filtered ? (list.length ? html`<section class="card">${table(list.slice(0, PER_PAGE), req.org)}</section>${pager(params, pageNo, list.length > PER_PAGE)}` : html`<p>Aucun ticket ne correspond.</p>`)
-        : html`<section class="card"><h2>Lots créés</h2><ul class="rows">${batches.slice(0, 20).map((b) => html`<li><div><a href="/app/tickets/lots/${b.id}"><b>${b.name || `${plural(b.qty, 'ticket')} ${b.plan}`}</b></a>
+        : html`${stock.length ? html`<details class="card"><summary>Stock : ${plural(stock.reduce((n, s) => n + s.n, 0), 'ticket')} à vendre</summary><table><thead><tr><th>Forfait</th><th>Routeur</th><th class="n">Chez vos vendeurs</th><th class="n">Total</th></tr></thead><tbody>${stock.map((s) => html`<tr><td>${s.plan}</td><td>${s.router}</td><td class="n">${s.held}</td><td class="n"><b>${s.n}</b></td></tr>`)}</tbody></table></details>` : ''}<section class="card"><h2>Lots créés</h2><ul class="rows">${batches.slice(0, 20).map((b) => html`<li><div><a href="/app/tickets/lots/${b.id}"><b>${b.name || `${plural(b.qty, 'ticket')} ${b.plan}`}</b></a>
           <small>${[b.name && `${plural(b.qty, 'ticket')} ${b.plan}`, b.everywhere ? ALL : b.router, b.vendor ?? 'Sans vendeur', when(b.created_at, b.timezone)].filter(Boolean).join(' · ')}</small></div><span>${b.left_n ? plural(b.left_n, 'restant') : 'Épuisé'}</span></li>`)}</ul></section>${pager(params, pageNo, batches.length > 20)}`}`}`, none ? undefined : add)
   })
 
@@ -208,8 +210,8 @@ export default async function (app: FastifyInstance) {
     return reply.redirect(`/app/tickets/lots/${b.id}`)
   })
 
-  const getTicket = async (req: FastifyRequest) => found(await one(pool, `select t.*, p.name plan, p.lock_device, r.name router, r.timezone, r.login_host, v.name vendor, b.name batch, s.sold_at, s.channel
-    from tickets t join plans p on p.id = t.plan_id join routers r on r.id = t.router_id left join vendors v on v.id = t.vendor_id left join batches b on b.id = t.batch_id left join sales s on s.ticket_id = t.id
+  const getTicket = async (req: FastifyRequest) => found(await one(pool, `select t.*, p.name plan, p.lock_device, r.name router, r.timezone, r.login_host, v.name vendor, b.name batch, c.id customer_id, c.name customer
+    from tickets t join plans p on p.id = t.plan_id join routers r on r.id = t.router_id left join vendors v on v.id = t.vendor_id left join batches b on b.id = t.batch_id left join customers c on c.ticket_id = t.id and c.archived_at is null
     where t.id = $1 and t.org_id = $2 and ($3::bigint[] is null or t.router_id = any($3))`, id((req.params as any).id), req.org.id, req.scope))
 
   app.get('/app/tickets/:id', async (req, reply) => {
@@ -221,7 +223,7 @@ export default async function (app: FastifyInstance) {
       <section class="card"><dl class="facts"><div><dt>État</dt><dd>${statusBadge(t)}${live ? html` <small>connecté sur ${live.name}</small>` : ''}</dd></div><div><dt>Forfait</dt><dd>${t.plan}, ${duration(t.duration_s)}</dd></div><div><dt>Prix</dt><dd>${money(t.price, req.org as any)}</dd></div>
         <div><dt>Routeur</dt><dd>${routerOf(t)}</dd></div><div><dt>Vendu par</dt><dd>${t.payment_id ? 'En ligne' : t.vendor ?? 'Vente directe'}</dd></div>${t.batch_id ? html`<div><dt>Lot</dt><dd><a href="/app/tickets/lots/${t.batch_id}">${t.batch || `n° ${t.batch_id}`}</a></dd></div>` : ''}
         <div><dt>Créé</dt><dd>${when(t.created_at, t.timezone)}</dd></div>${t.handed_at ? html`<div><dt>Remis au client</dt><dd>${when(t.handed_at, t.timezone)}</dd></div>` : ''}
-        <div><dt>Première connexion</dt><dd>${when(t.activated_at, t.timezone) || 'Pas encore'}</dd></div>${t.expires_at ? html`<div><dt>Fin</dt><dd>${when(t.expires_at, t.timezone)}</dd></div>` : ''}${t.mac ? html`<div><dt>Appareil</dt><dd class="code">${t.mac}</dd></div>` : ''}</dl></section>
+        <div><dt>Première connexion</dt><dd>${when(t.activated_at, t.timezone) || 'Pas encore'}</dd></div>${t.expires_at ? html`<div><dt>Fin</dt><dd>${t.duration_s >= FOREVER ? 'Sans limite' : when(t.expires_at, t.timezone)}</dd></div>` : ''}${t.mac ? html`<div><dt>Appareil</dt><dd class="code">${t.mac}</dd></div>` : ''}${t.bytes_done + t.bytes_last ? html`<div><dt>Volume</dt><dd>${volume(t.bytes_done + t.bytes_last)}</dd></div>` : ''}${t.customer_id ? html`<div><dt>Client</dt><dd><a href="/app/clients/${t.customer_id}">${t.customer}</a></dd></div>` : ''}</dl></section>
       ${usable && !t.synced_at ? html`<p class="note wait">Ce ticket est encore en route vers le routeur.</p>` : ''}
       ${usable ? html`<section class="card"><h2>Actions</h2><div class="btns">
         <a class="btn" target="_blank" rel="noopener" href="${whatsapp(ticketMessage(req.org, t, t.login_host))}">Envoyer par WhatsApp</a>

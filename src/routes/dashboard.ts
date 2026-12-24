@@ -2,8 +2,9 @@ import type { FastifyInstance } from 'fastify'
 import { requireOrg } from '../auth.ts'
 import { countries } from '../countries.ts'
 import { many, one, pool, type Row } from '../db.ts'
-import { money, plural, roughly } from '../format.ts'
+import { money, plural, roughly, when } from '../format.ts'
 import { html, type Raw } from '../html.ts'
+import { query } from '../input.ts'
 import { badge, page } from '../layout.ts'
 import { VENDOR_TOTALS } from '../tickets.ts'
 
@@ -12,7 +13,7 @@ export function salesChart(days: Row[], org: Row): Raw {
   const max = Math.max(...days.map((d) => d.amount), 1)
   const label = (d: Row, o: Intl.DateTimeFormatOptions) => new Date(`${d.day}T12:00:00Z`).toLocaleDateString('fr-FR', { timeZone: 'UTC', ...o })
   return html`<figure class="chart">
-    <figcaption>Ventes des 14 derniers jours<span class="muted"> · meilleur jour : ${money(Math.max(...days.map((d) => d.amount)), org as any)}</span></figcaption>
+    <figcaption>Ventes des ${days.length} derniers jours<span class="muted"> · meilleur jour : ${money(Math.max(...days.map((d) => d.amount)), org as any)}</span></figcaption>
     <div class="bars" aria-hidden="true">${days.map((d) => html`<div class="slot" tabindex="-1" data-tip="${label(d, { weekday: 'long', day: 'numeric', month: 'long' })} : ${money(d.amount, org as any)}, ${plural(d.n, 'ticket')}"><i style="height:${(d.amount / max * 100).toFixed(1)}%"></i><b>${label(d, { day: 'numeric' })}</b></div>`)}</div>
     <details><summary>Voir les chiffres</summary><table><thead><tr><th>Jour</th><th class="n">Tickets</th><th class="n">Montant</th></tr></thead>
     <tbody>${days.toReversed().map((d) => html`<tr><td>${label(d, { weekday: 'short', day: 'numeric', month: 'short' })}</td><td class="n">${d.n}</td><td class="n">${money(d.amount, org as any)}</td></tr>`)}</tbody></table></details>
@@ -24,14 +25,15 @@ export default async function (app: FastifyInstance) {
 
   app.get('/app', async (req, reply) => {
     const org = req.org
-    const [routers, plans, days, totals, vendors, stock] = await Promise.all([
+    const span = query(req).jours === '30' ? 30 : 14
+    const [routers, plans, days, totals, vendors, stock, last] = await Promise.all([
       many(pool, 'select * from routers where org_id = $1 and deleted_at is null and ($2::bigint[] is null or id = any($2)) order by state <> \'offline\', name', org.id, req.scope),
       one(pool, 'select count(*) n from plans where org_id = $1 and archived_at is null', org.id),
       many(pool, `select d::date::text as day, count(s.id) n, coalesce(sum(s.amount), 0)::bigint amount
-        from generate_series((now() at time zone $2)::date - 13, (now() at time zone $2)::date, '1 day') d
+        from generate_series((now() at time zone $2)::date - $4::int, (now() at time zone $2)::date, '1 day') d
         left join (select s.id, s.amount, (s.sold_at at time zone r.timezone)::date as on_day from sales s join routers r on r.id = s.router_id
-          where s.org_id = $1 and ($3::bigint[] is null or s.router_id = any($3)) and s.sold_at > now() - interval '16 days') s on s.on_day = d::date
-        group by d order by d`, org.id, org.timezone, req.scope),
+          where s.org_id = $1 and ($3::bigint[] is null or s.router_id = any($3)) and s.sold_at > now() - interval '33 days') s on s.on_day = d::date
+        group by d order by d`, org.id, org.timezone, req.scope, span - 1),
       one(pool, `select
           coalesce(sum(amount) filter (where local::date = today), 0)::bigint today,
           count(*) filter (where local::date = today) today_n,
@@ -45,6 +47,8 @@ export default async function (app: FastifyInstance) {
         from tickets t join plans p on p.id = t.plan_id join routers r on r.id = t.router_id
         where t.org_id = $1 and ($2::bigint[] is null or t.router_id = any($2)) and t.payment_id is null and p.archived_at is null and r.deleted_at is null
         group by p.id, r.id having count(t.id) filter (where t.activated_at > now() - interval '7 days') > 0`, org.id, req.scope),
+      many(pool, `select s.amount, s.sold_at, s.ticket_id, p.name plan, r.name router, r.timezone, coalesce(v.name, case s.channel when 'online' then 'En ligne' else 'Vente directe' end) by from sales s join plans p on p.id = s.plan_id join routers r on r.id = s.router_id left join vendors v on v.id = s.vendor_id
+        where s.org_id = $1 and ($2::bigint[] is null or s.router_id = any($2)) order by s.sold_at desc limit 6`, org.id, req.scope),
     ])
     const steps: [boolean, string, string][] = [
       [routers.length > 0, 'Ajouter un routeur', '/app/routeurs/nouveau'],
@@ -67,10 +71,11 @@ export default async function (app: FastifyInstance) {
         <dl>
           <div><dt>Ce mois-ci</dt><dd>${money(t.this_month, u)}</dd></div>
           ${req.scope ? '' : html`<div><dt>À encaisser</dt><dd><a href="/app/vendeurs">${money(debt, u)}</a></dd></div>`}
-          <div><dt>Clients connectés</dt><dd>${routers.reduce((n, r) => n + r.active_count, 0)}</dd></div>
+          <div><dt>Clients connectés</dt><dd><a href="/app/connectes">${routers.reduce((n, r) => n + r.active_count, 0)}</a></dd></div>
         </dl>
       </section>
-      <section class="card">${salesChart(days, org)}</section>
+      <section class="card">${salesChart(days, org)}<p><a href="?jours=${span === 14 ? 30 : 14}">Voir ${span === 14 ? 30 : 14} jours</a></p></section>
+      ${last.length ? html`<section class="card" data-refresh><h2>Dernières ventes</h2><ul class="rows">${last.map((s) => html`<li><div><a href="/app/tickets/${s.ticket_id}"><b>${s.plan}</b></a><small>${s.router} · ${s.by} · ${when(s.sold_at, s.timezone)}</small></div><span class="n">${money(s.amount, u)}</span></li>`)}</ul></section>` : ''}
       ${low.length ? html`<section class="card"><h2>Stock de tickets bientôt épuisé</h2><ul class="rows">${low.map((s) => html`<li><div><b>${s.name}</b><small>${s.router} · ${plural(s.left_n, 'ticket restant', 'tickets restants')}, ${plural(s.week_n, 'utilisé', 'utilisés')} en 7 jours</small></div>
         <a class="btn quiet" href="/app/tickets/nouveau?plan=${s.id}&routeur=${s.router_id}">Créer un lot</a></li>`)}</ul></section>` : ''}
       <div class="two">

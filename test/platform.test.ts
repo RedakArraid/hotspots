@@ -384,6 +384,49 @@ test('temps rendu après une coupure, une seule fois, et alerte de décrochages'
   assert.equal(telegram.sent.filter((m: any) => /décroché ou redémarré/.test(m.text)).length, 1)
 })
 
+test('client régulier : identifiant permanent, recharges et relance', async () => {
+  const r = await awa.go('/app/clients/nouveau', { name: 'Mariam', phone: '0700000001', plan: String(planId), router: String(routerId), code: 'mariam', password: 'Secret1' })
+  assert.match(r.text, /Pas encore connecté/)
+  assert.match((await awa.go('/app/clients/nouveau', { name: 'X', plan: String(planId), router: String(routerId), code: 'mariam' })).text, /déjà pris/)
+  await router.sync()
+  assert.equal(router.users.get('mariam')!.password, 'Secret1')
+  assert.ok(router.login('mariam', MAC))
+  await router.sync()
+  const row = async () => (await one(pool, `select id, status, extract(epoch from expires_at)::bigint e, (select count(*) from sales s where s.ticket_id = t.id) sold from tickets t where code = 'mariam'`))!
+  const before = await row()
+  await awa.go(`${r.url}/recharger`, { plan: String(planId) })
+  assert.deepEqual([(await row()).e - before.e, (await row()).sold], [86400, 2], 'la durée s’ajoute')
+  await router.sync()
+  assert.equal(Number(router.users.get('mariam')!.comment.slice(5, 15)), (await row()).e)
+  router.shift = 3 * 86400
+  router.tick(); router.shift = 0
+  await run(pool, `update tickets set expires_at = now() - interval '2 days' where code = 'mariam'`)
+  await router.sync()
+  assert.equal((await row()).status, 'expired')
+  assert.match((await awa.go('/app/clients')).text, /À relancer.*Mariam.*wa\.me/s)
+  await awa.go(`${r.url}/recharger`, { plan: String(planId) })
+  await router.sync()
+  assert.ok(router.login('mariam', MAC), 'le même identifiant repart')
+  await router.sync()
+  assert.match((await awa.go('/app/connectes?tri=donnees&q=mariam')).text, /1 clients? en ligne|en ligne.*mariam/s)
+  assert.match((await awa.go('/app/connectes')).text, /Plus gros consommateurs.*\d+ Mo/s)
+})
+
+test('forfait sans limite de temps, retiré puis remis en vente', async () => {
+  await awa.go('/app/forfaits/nouveau', { name: 'Volume', price: '1000', duration: '', unit: '315360000', down: '5', up: '2', devices: '1', quota: '2000' })
+  const p = (await one(pool, `select id, duration_s from plans where name = 'Volume'`))!
+  assert.equal(p.duration_s, 315360000)
+  await awa.go('/app/tickets/nouveau', { plan: String(p.id), router: String(routerId), vendor: '', qty: '1', length: '7' })
+  await router.sync()
+  const t = (await one(pool, 'select id, code from tickets where plan_id = $1', p.id))!
+  router.login(t.code, MAC); await router.sync()
+  assert.match((await awa.go(`/app/tickets/${t.id}`)).text, /<dt>Fin<\/dt><dd>Sans limite/)
+  await awa.go(`/app/forfaits/${p.id}/archiver`, {})
+  assert.match((await awa.go('/app/forfaits')).text, /Forfaits retirés \(1\)/)
+  await awa.go(`/app/forfaits/${p.id}/reactiver`, {})
+  assert.equal((await one(pool, 'select archived_at a from plans where id = $1', p.id))!.a, null)
+})
+
 test('associés : invitation, rôles et routeurs visibles', async () => {
   const second = (await one(pool, `select id from routers where name = 'Neuf'`))!.id
   const join = async (email: string, form: Record<string, string | string[]>) => {
@@ -476,9 +519,10 @@ test('toutes les pages s’affichent, et l’export est lisible', async () => {
   for (const p of ['/app', '/app/ventes', `/app/ventes?du=2020-01-01&au=2030-01-01`, '/app/vendeurs', '/app/routeurs', '/app/routeurs/appareils', '/app/tickets?etat=new&page=2', '/app/tickets?q=%25', '/app/en-ligne', '/app/aide', '/app/reglages', `/app/tickets/lots/${batch}/imprimer?qr=1`]) {
     assert.equal((await awa.go(p)).status, 200, p)
   }
-  const csv = (await awa.go('/app/ventes.csv')).text
-  assert.match(csv, /"Date";"Ticket"/)
-  assert.match(csv, /"500";"50"/)
+  for (const [path, type] of [['/app/ventes.xlsx', 'PK'], ['/app/ventes.pdf', '%PDF'], ['/app/export', 'PK']]) assert.ok((await awa.go(path!)).text.startsWith(type!), path)
+  assert.match((await awa.go('/app/ventes/analyse')).text, /Bénéfice par routeur.*Affluence.*Fidélité/s)
+  await awa.go('/app/ventes/depenses', { [`cost${routerId}`]: '30000' })
+  assert.equal((await one(pool, 'select monthly_cost c from routers where id = $1', routerId))!.c, 30000)
   assert.equal(app.server.listening, true)
 })
 

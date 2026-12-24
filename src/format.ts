@@ -10,7 +10,11 @@ export function money(amount: number, u: MoneyUnit): string {
   return `${n} ${SYMBOL[u.currency] ?? u.currency}`
 }
 
+/** Durée enregistrée pour un forfait sans limite de temps : dix ans. */
+export const FOREVER = 315_360_000
+
 export function duration(s: number): string {
+  if (s >= FOREVER) return 'Sans limite de temps'
   if (s % 86400 === 0) return s === 86400 ? '24 heures' : `${s / 86400} jours`
   if (s % 3600 === 0) return s === 3600 ? '1 heure' : `${s / 3600} heures`
   if (s > 3600) return `${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min`
@@ -40,6 +44,9 @@ export function when(d: Date | string | null | undefined, tz: string): string {
 export function day(d: Date | string, tz: string): string {
   return new Date(d).toLocaleDateString('fr-FR', { timeZone: tz, day: 'numeric', month: 'long', year: 'numeric' })
 }
+
+export const volume = (bytes: number) => bytes >= 1073741824 ? `${(bytes / 1073741824).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} Go`
+  : `${(bytes / 1048576).toLocaleString('fr-FR', { maximumFractionDigits: bytes < 10485760 ? 1 : 0 })} Mo`
 
 export const plural = (n: number, one: string, many = `${one}s`) =>
   `${n.toLocaleString('fr-FR')} ${Math.abs(n) < 2 ? one : many}`

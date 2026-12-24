@@ -39,6 +39,7 @@ export function startWorker(): () => void {
     // Données personnelles : effacées passé le délai annoncé dans la politique de confidentialité.
     await run(pool, `update tickets set mac = null where mac is not null and coalesce(expires_at, created_at) < now() - make_interval(months => $1)`, config.keepMonths)
     await run(pool, `update payments set mac = null, payer_last4 = null where (mac is not null or payer_last4 is not null) and created_at < now() - make_interval(months => $1)`, config.keepMonths)
+    await run(pool, `delete from router_hours where hour < now() - interval '1 year'`)
     await run(pool, `delete from router_events where at < now() - interval '1 year'`)
   })
   void listen(stop.signal)

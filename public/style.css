@@ -49,6 +49,8 @@ main#main { min-width: 0; } .app main { margin-left: 232px; padding: 32px clamp(
 .today { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); background: var(--indigo); color: #fff; border-radius: 12px; margin-bottom: 20px; }
 .hero { padding: 24px; } .hero strong { display: block; font-size: clamp(2.2rem, 6vw, 3.4rem); font-weight: 700; margin: 4px 0 8px; font-variant-numeric: tabular-nums; } .hero p, .hero span { color: #d5d9f3; margin: 0; }
 .today dl { margin: 0; padding: 16px 24px; border-left: 2px dashed #ffffff59; display: grid; align-content: center; } .today dl div { display: flex; justify-content: space-between; gap: 16px; padding: 8px 0; } .today dt { color: #d5d9f3; font-size: 1rem; } .today dd { font-weight: 600; white-space: nowrap; } .today a { color: #fff; } .today small { color: #d5d9f3; }
+@media (max-width: 600px) { .slot:nth-last-child(n+16) ~ .slot:nth-child(even) b, .slot:first-child:nth-last-child(n+16) ~ .slot:nth-child(even) b { display: none; } }
+.heat th { font-size: .75rem; padding: 2px 4px; text-align: center; border: 0; } .heat tbody th { text-align: left; padding-right: 10px; } .heat td { border: 1px solid var(--card); padding: 0; min-width: 30px; height: 30px; text-align: center; font-size: .75rem; background: color-mix(in srgb, var(--bar) calc(var(--v) * 45%), var(--card)); } .short { width: 120px; text-align: right; }
 .sum { font-size: 1.1rem; }
 
 /* Ventes par jour */

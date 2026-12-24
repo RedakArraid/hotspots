@@ -5,7 +5,7 @@ import { timezones } from '../countries.ts'
 import { sha256, token } from '../crypto.ts'
 import { many, one, pool, run, tx, type Row } from '../db.ts'
 import { UserError } from '../errors.ts'
-import { duration, plural, roughly, when } from '../format.ts'
+import { duration, plural, roughly, volume, when } from '../format.ts'
 import { html, raw } from '../html.ts'
 import { body, found, id, mac, query, text } from '../input.ts'
 import { badge, empty, field, flash, options, page } from '../layout.ts'
@@ -171,7 +171,7 @@ export default async function (app: FastifyInstance) {
         <div><dt>Allumé depuis</dt><dd>${r.state === 'online' ? roughly(r.uptime_s) : 'Inconnu'}</dd></div><div><dt>Lieu</dt><dd>${r.place || 'Non précisé'}</dd></div></dl></section>
       <section class="card"><h2>Clients connectés <span class="muted">${r.active_count}</span></h2>
         ${r.active_list.length ? html`<div class="scroll"><table><thead><tr><th>Ticket</th><th>Appareil</th><th>Connecté depuis</th><th class="n">Reçu</th><th class="n">Envoyé</th><th></th></tr></thead><tbody>
-        ${r.active_list.map((a: Row) => html`<tr><td class="code"><a href="/app/tickets?q=${a.code}">${a.code}</a></td><td class="code">${a.mac}</td><td>${duration(a.s)}</td><td class="n">${mega(a.down)}</td><td class="n">${mega(a.up)}</td>
+        ${r.active_list.map((a: Row) => html`<tr><td class="code"><a href="/app/tickets?q=${a.code}">${a.code}</a></td><td class="code">${a.mac}</td><td>${duration(a.s)}</td><td class="n">${volume(a.down)}</td><td class="n">${volume(a.up)}</td>
           <td class="acts"><form method="post" action="/app/routeurs/${r.id}/deconnecter"><input type="hidden" name="code" value="${a.code}"><button class="linkish">Déconnecter</button></form>
           ${a.mac ? html`<form method="post" action="/app/routeurs/appareils" data-confirm="Bloquer ${a.mac} sur tous vos routeurs ?"><input type="hidden" name="mac" value="${a.mac}"><input type="hidden" name="note" value="Bloqué depuis ${r.name}, ticket ${a.code}"><button class="linkish bad">Bloquer</button></form>` : ''}</td></tr>`)}</tbody></table></div>
           ${r.active_count > r.active_list.length ? html`<p class="muted">Seuls les ${r.active_list.length} premiers sont affichés.</p>` : ''}` : html`<p class="muted">Personne n’est connecté en ce moment.</p>`}</section>
@@ -247,4 +247,3 @@ export default async function (app: FastifyInstance) {
   })
 }
 
-const mega = (bytes: number) => `${(bytes / 1048576).toLocaleString('fr-FR', { maximumFractionDigits: bytes < 10485760 ? 1 : 0 })} Mo`
