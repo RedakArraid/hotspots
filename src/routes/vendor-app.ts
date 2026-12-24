@@ -10,6 +10,7 @@ import { duration, money, plural, when } from '../format.ts'
 import { html, raw, type Raw } from '../html.ts'
 import { body, found, id } from '../input.ts'
 import { field, icon, options, shell } from '../layout.ts'
+import { once, sessionToken } from '../mobile.ts'
 import { loginLink, ticketMessage, whatsapp } from '../share.ts'
 import { createVendorTicket, VENDOR_TOTALS } from '../tickets.ts'
 
@@ -23,19 +24,40 @@ export const checkVendorPassword = (p: string) => {
   return p
 }
 
-async function openVendorSession(reply: FastifyReply, vendorId: number) {
+export async function newVendorSession(vendorId: number): Promise<string> {
   const t = token(32)
   await run(pool, `insert into vendor_sessions (token_hash, vendor_id, expires_at) values ($1, $2, now() + interval '60 days')`, sha256(t), vendorId)
+  return t
+}
+async function openVendorSession(reply: FastifyReply, vendorId: number) {
+  const t = await newVendorSession(vendorId)
   reply.setCookie(COOKIE, t, { path: '/vendeur', httpOnly: true, sameSite: 'lax', secure, maxAge: 60 * 86400 })
 }
 
-async function requireVendor(req: FastifyRequest, reply: FastifyReply) {
-  const t = req.cookies[COOKIE]
+/** Vérifie le téléphone et le mot de passe d'un vendeur. Sert au site et à l'application. */
+export async function signInVendor(req: FastifyRequest): Promise<Row> {
+  const b = body(req)
+  const phone = phoneFor(String(b.country), String(b.phone ?? ''))
+  if (!phone) throw new UserError('Ce numéro de téléphone n’est pas valable pour ce pays.')
+  const limit = throttle(`vendeur:${req.ip}:${phone}`)
+  // Un même vendeur peut travailler pour plusieurs gérants, avec un mot de passe pour chacun.
+  const list = await many(pool, 'select id, pass_hash, suspended from vendors where phone = $1 and pass_hash is not null and archived_at is null order by id limit 5', phone)
+  let v: Row | undefined
+  for (const x of list.length ? list : [{ pass_hash: await dummy, id: 0 } as Row]) if (await checkPassword(String(b.password ?? ''), x.pass_hash) && x.id) v ??= x
+  if (!v) { limit.fail(); throw new UserError('Téléphone ou mot de passe incorrect.', 401) }
+  if (v.suspended) throw new UserError('Votre accès est suspendu. Contactez votre gérant.', 403)
+  limit.clear()
+  return v
+}
+
+export async function requireVendor(req: FastifyRequest, reply: FastifyReply) {
+  const t = sessionToken(req, COOKIE)
   const v = t && await one(pool, `${VENDOR_TOTALS} where v.archived_at is null and not v.suspended and v.pass_hash is not null
     and v.id = (select vendor_id from vendor_sessions where token_hash = $1 and expires_at > now())`, sha256(t))
   if (!v) return reply.redirect('/vendeur/connexion')
   req.vendor = v
   req.org = (await loadOrg(v.org_id))!
+  return once(req, reply)
 }
 
 const front = (title: string, content: Raw) => shell(title, html`<main id="main" class="portal"><p class="brand">${config.appName}</p><h1>${title}</h1>${content}</main>`, 'client')
@@ -49,10 +71,10 @@ function screen(req: FastifyRequest, reply: FastifyReply, title: string, content
 }
 
 /** Tickets que ce vendeur peut remettre tout de suite, du plus ancien au plus récent. */
-const STOCK = `from tickets t join plans p on p.id = t.plan_id join routers r on r.id = t.router_id
+export const STOCK = `from tickets t join plans p on p.id = t.plan_id join routers r on r.id = t.router_id
   where t.vendor_id = $1 and t.status = 'new' and t.handed_at is null and not t.suspended and t.synced_at is not null and r.deleted_at is null`
 
-const createdToday = async (db: any, v: Row, tz: string) => (await one(db, `select count(*) n from tickets where vendor_id = $1 and batch_id is null and status <> 'deleted' and (created_at at time zone $2)::date = (now() at time zone $2)::date`, v.id, tz))!.n
+export const createdToday = async (db: any, v: Row, tz: string) => (await one(db, `select count(*) n from tickets where vendor_id = $1 and batch_id is null and status <> 'deleted' and (created_at at time zone $2)::date = (now() at time zone $2)::date`, v.id, tz))!.n
 
 export default async function (app: FastifyInstance) {
   app.get('/vendeur/connexion', async (_req, reply) => reply.type('text/html').send(front('Espace vendeur', html`
@@ -62,18 +84,7 @@ export default async function (app: FastifyInstance) {
     <p class="muted">Pas encore d’accès, ou mot de passe oublié ? Demandez un lien au gérant qui vous confie les tickets.</p>`)))
 
   app.post('/vendeur/connexion', async (req, reply) => {
-    const b = body(req)
-    const phone = phoneFor(String(b.country), String(b.phone ?? ''))
-    if (!phone) throw new UserError('Ce numéro de téléphone n’est pas valable pour ce pays.')
-    const limit = throttle(`vendeur:${req.ip}:${phone}`)
-    // Un même vendeur peut travailler pour plusieurs gérants, avec un mot de passe pour chacun.
-    const list = await many(pool, 'select id, pass_hash, suspended from vendors where phone = $1 and pass_hash is not null and archived_at is null order by id limit 5', phone)
-    let v: Row | undefined
-    for (const x of list.length ? list : [{ pass_hash: await dummy, id: 0 } as Row]) if (await checkPassword(String(b.password ?? ''), x.pass_hash) && x.id) v ??= x
-    if (!v) { limit.fail(); throw new UserError('Téléphone ou mot de passe incorrect.', 401) }
-    if (v.suspended) throw new UserError('Votre accès est suspendu. Contactez votre gérant.', 403)
-    limit.clear()
-    await openVendorSession(reply, v.id)
+    await openVendorSession(reply, (await signInVendor(req)).id)
     return reply.redirect('/vendeur')
   })
 
@@ -121,6 +132,14 @@ export default async function (app: FastifyInstance) {
 
     own.post('/vendeur/vendre', async (req, reply) => {
       const b = body(req)
+      // L'application choisit elle-même le ticket : elle a pu le remettre pendant une coupure de réseau, à l'heure `at`.
+      if (b.ticket) {
+        const at = new Date(Number(b.at) || Date.now())
+        if (Number.isNaN(at.getTime())) throw new UserError('Date de vente non valable.')
+        const sold = await one(pool, `update tickets set handed_at = least(now(), greatest(created_at, $3::timestamptz)) where id = $1 and vendor_id = $2 and handed_at is null and status <> 'deleted' returning id`, id(b.ticket), req.vendor.id, at)
+        if (!sold) throw new UserError('Ce ticket a déjà été remis à un autre client, ou votre gérant l’a repris.', 409)
+        return reply.redirect(`/vendeur/tickets/${sold.id}`)
+      }
       const t = await one(pool, `update tickets set handed_at = now() where id = (select t.id ${STOCK} and p.id = $2 and t.price = $4 and (($3 = 0 and t.everywhere) or (t.router_id = $3 and not t.everywhere))
         order by t.id limit 1 for update of t skip locked) returning id`, req.vendor.id, id(b.plan), Number(b.router) || 0, Number(b.price) || 0)
       if (!t) throw new UserError('Il n’y a plus de ticket de ce type en main.')
@@ -190,7 +209,7 @@ export default async function (app: FastifyInstance) {
         <form method="post" action="/vendeur/deconnexion"><button class="btn quiet">Se déconnecter</button></form>`)
     })
     own.post('/vendeur/deconnexion', async (req, reply) => {
-      await run(pool, 'delete from vendor_sessions where token_hash = $1', sha256(req.cookies[COOKIE]!))
+      await run(pool, 'delete from vendor_sessions where token_hash = $1', sha256(sessionToken(req, COOKIE)!))
       reply.clearCookie(COOKIE, { path: '/vendeur' })
       return reply.redirect('/vendeur/connexion')
     })

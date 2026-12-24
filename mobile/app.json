@@ -1,0 +1,60 @@
+{
+  "expo": {
+    "name": "Wifizone",
+    "slug": "wifizone",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "scheme": "wifizone",
+    "userInterfaceStyle": "automatic",
+    "icon": "./assets/icon.png",
+    "ios": {
+      "bundleIdentifier": "com.redakarraid.wifizone",
+      "supportsTablet": true,
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false,
+        "NSAppTransportSecurity": {
+          "NSAllowsLocalNetworking": true
+        },
+        "NSLocalNetworkUsageDescription": "Pour joindre une plateforme installée sur votre réseau, pendant les essais."
+      }
+    },
+    "android": {
+      "package": "com.redakarraid.wifizone",
+      "allowBackup": false,
+      "adaptiveIcon": {
+        "backgroundColor": "#232d6b",
+        "foregroundImage": "./assets/icon-android.png"
+      },
+      "blockedPermissions": [
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.SYSTEM_ALERT_WINDOW"
+      ]
+    },
+    "web": {
+      "output": "single",
+      "bundler": "metro"
+    },
+    "plugins": [
+      "expo-router",
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#232d6b",
+          "image": "./assets/splash.png",
+          "imageWidth": 160
+        }
+      ],
+      [
+        "expo-secure-store",
+        {
+          "faceIDPermission": false
+        }
+      ]
+    ],
+    "experiments": {
+      "typedRoutes": false,
+      "reactCompiler": true
+    }
+  }
+}

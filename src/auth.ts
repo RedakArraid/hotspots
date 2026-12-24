@@ -4,8 +4,13 @@ import { secure } from './config.ts'
 import { sha256, token } from './crypto.ts'
 import { one, pool, run, type Row } from './db.ts'
 import { UserError } from './errors.ts'
+import { once, sessionToken } from './mobile.ts'
 
 declare module 'fastify' {
+  interface FastifyContextConfig {
+    /** Page du site dont cette adresse suit les droits d'accès. */
+    as?: string
+  }
   interface FastifyRequest {
     user: Row
     org: Row
@@ -20,14 +25,19 @@ const COOKIE = 'wz_session'
 const DAYS = 30
 const cookie = { path: '/', httpOnly: true, sameSite: 'lax', secure } as const
 
-export async function openSession(reply: FastifyReply, userId: number, days = DAYS): Promise<void> {
+export async function newSession(userId: number, days: number): Promise<string> {
   const t = token(32)
   await run(pool, `insert into sessions (token_hash, user_id, expires_at) values ($1, $2, now() + make_interval(days => $3))`, sha256(t), userId, days)
+  return t
+}
+
+export async function openSession(reply: FastifyReply, userId: number, days = DAYS): Promise<void> {
+  const t = await newSession(userId, days)
   reply.setCookie(COOKIE, t, { ...cookie, maxAge: days * 86400 })
 }
 
 export async function closeSession(req: FastifyRequest, reply: FastifyReply): Promise<void> {
-  const t = req.cookies[COOKIE]
+  const t = sessionToken(req, COOKIE)
   if (t) await run(pool, 'delete from sessions where token_hash = $1', sha256(t))
   reply.clearCookie(COOKIE, { path: '/' })
 }
@@ -38,7 +48,7 @@ export const loadOrg = (id: number) =>
     (select coalesce(json_agg(a order by a.id), '[]') from pay_accounts a where a.org_id = orgs.id and a.enabled) as pay from orgs where id = $1`, id)
 
 async function load(req: FastifyRequest): Promise<Row | undefined> {
-  const t = req.cookies[COOKIE]
+  const t = sessionToken(req, COOKIE)
   return t ? one(pool, 'select u.*, s.org_id as open_org from sessions s join users u on u.id = s.user_id where s.token_hash = $1 and s.expires_at > now()', sha256(t)) : undefined
 }
 
@@ -56,7 +66,7 @@ export async function requireOrg(req: FastifyRequest, reply: FastifyReply) {
   req.user = user
   req.org = (await loadOrg(user.org_id))!
   req.scope = user.router_ids
-  const path = req.url.split('?')[0]!
+  const path = req.routeOptions.config.as ?? req.url.split('?')[0]!
   const write = req.method !== 'GET' && req.method !== 'HEAD'
   if (req.org.demo && write) throw new UserError('C’est une démonstration : rien n’y est enregistré. Créez votre compte pour essayer pour de vrai.', 403)
   if (!may(user, path, write)) {
@@ -64,6 +74,7 @@ export async function requireOrg(req: FastifyRequest, reply: FastifyReply) {
     throw new UserError(user.role === 'reader' ? 'Votre accès est en lecture seule.' : 'Votre accès ne couvre pas cette page. Demandez à la personne qui gère le compte.', 403)
   }
   req.unseen = may(user, '/app/alertes') ? (await one(pool, 'select count(*) n from (select 1 from notices where org_id = $1 and id > $2 limit 100) x', user.org_id, user.seen_notice))!.n : 0
+  return once(req, reply)
 }
 
 /** Réserve une page à l'équipe de la plateforme. */
@@ -78,8 +89,7 @@ export async function requireTeam(req: FastifyRequest, reply: FastifyReply) {
 export const currentUser = load
 
 /** Retient cet appareil. Renvoie vrai si la personne en utilisait d'autres et que celui-ci est nouveau. */
-export async function newDevice(req: FastifyRequest, reply: FastifyReply, userId: number): Promise<boolean> {
-  let device = req.cookies.wz_device
+export async function newDevice(req: FastifyRequest, reply: FastifyReply, userId: number, device = req.cookies.wz_device): Promise<boolean> {
   if (!device) reply.setCookie('wz_device', device = token(18), { ...cookie, maxAge: 2 * 365 * 86400 })
   const before = (await one(pool, 'select count(*) n from known_devices where user_id = $1', userId))!.n
   return await run(pool, 'insert into known_devices (user_id, device_hash) values ($1, $2) on conflict do nothing', userId, sha256(device)) > 0 && before > 0

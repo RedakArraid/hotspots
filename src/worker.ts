@@ -34,6 +34,7 @@ export function startWorker(): () => void {
     await run(pool, 'delete from vendor_invites where expires_at < now()')
     await run(pool, 'delete from user_invites where expires_at < now()')
     await run(pool, 'delete from password_resets where expires_at < now()')
+    await run(pool, `delete from app_requests where at < now() - interval '60 days'`)
     await run(pool, `delete from router_ops where acked_at < now() - interval '7 days'`)
     await run(pool, `delete from outbox where created_at < now() - interval '30 days'`)
     // Données personnelles : effacées passé le délai annoncé dans la politique de confidentialité.

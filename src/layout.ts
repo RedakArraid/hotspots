@@ -7,6 +7,7 @@ import { esc, html, raw, type Raw } from './html.ts'
 const VERSION = Date.now().toString(36)
 
 export function flash(reply: FastifyReply, message: string): void {
+  reply.said = message
   reply.setCookie('wz_flash', message, { path: '/', httpOnly: true, sameSite: 'lax', secure, maxAge: 60 })
 }
 

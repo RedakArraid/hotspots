@@ -1,11 +1,11 @@
-import type { FastifyInstance } from 'fastify'
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { ROLES } from '../access.ts'
 import { log, notify, notifyTeam } from '../audit.ts'
 import { closeSession, currentUser, newDevice, openSession, throttle } from '../auth.ts'
 import { config } from '../config.ts'
 import { countries } from '../countries.ts'
 import { checkPassword, checkTotp, hashPassword, open, sha256, token } from '../crypto.ts'
-import { one, pool, run, tx } from '../db.ts'
+import { one, pool, run, tx, type Row } from '../db.ts'
 import { UserError } from '../errors.ts'
 import { html, type Raw } from '../html.ts'
 import { body, text } from '../input.ts'
@@ -25,6 +25,37 @@ export function checkNewPassword(p: string): string {
   if (p.length < 10) throw new UserError('Le mot de passe doit compter au moins 10 caractères.')
   if (p.length > 200) throw new UserError('Le mot de passe est trop long.')
   return p
+}
+
+/** Vérifie l'adresse, le mot de passe et le code à 6 chiffres. Sert au site et à l'application. */
+export async function signIn(req: FastifyRequest): Promise<Row> {
+  const b = body(req)
+  const email = text(b, 'email', 'Adresse e-mail', 200).toLowerCase()
+  const byIp = throttle(`ip:${req.ip}:${email}`)
+  const user = await one(pool, 'select * from users where email = $1', email)
+  // Même durée que le compte existe ou non.
+  const good = await checkPassword(String(b.password ?? ''), user?.pass_hash ?? await dummy)
+  if (!user || !good) {
+    byIp.fail()
+    throw new UserError('Adresse e-mail ou mot de passe incorrect.', 401)
+  }
+  if (user.totp_enabled) {
+    const step = checkTotp(open(user.totp_secret_enc), String(b.code ?? '').replace(/\s/g, ''), user.totp_last_step)
+    const fresh = step && await run(pool, 'update users set totp_last_step = $2 where id = $1 and totp_last_step < $2', user.id, step)
+    if (!fresh) {
+      byIp.fail()
+      throw new UserError('Ce compte demande un code à 6 chiffres valable. Ouvrez votre application de codes et recommencez.', 401)
+    }
+  }
+  byIp.clear()
+  return user
+}
+
+/** Prévient le gérant quand la connexion vient d'un appareil jamais vu. */
+export async function greetDevice(req: FastifyRequest, reply: FastifyReply, user: Row, device?: string): Promise<void> {
+  if (!await newDevice(req, reply, user.id, device)) return
+  const message = `🔐 Connexion de ${user.name} depuis un nouvel appareil ou navigateur. Si ce n’est pas normal, changez son mot de passe.`
+  await (user.org_id ? notify(pool, user.org_id, message, 'Nouvelle connexion à votre compte') : notifyTeam(pool, 'Nouvelle connexion à l’équipe', message))
 }
 
 export default async function (app: FastifyInstance) {
@@ -66,30 +97,9 @@ export default async function (app: FastifyInstance) {
   })
 
   app.post('/connexion', async (req, reply) => {
-    const b = body(req)
-    const email = text(b, 'email', 'Adresse e-mail', 200).toLowerCase()
-    const byIp = throttle(`ip:${req.ip}:${email}`)
-    const user = await one(pool, 'select * from users where email = $1', email)
-    // Même durée que le compte existe ou non.
-    const good = await checkPassword(String(b.password ?? ''), user?.pass_hash ?? await dummy)
-    if (!user || !good) {
-      byIp.fail()
-      throw new UserError('Adresse e-mail ou mot de passe incorrect.', 401)
-    }
-    if (user.totp_enabled) {
-      const step = checkTotp(open(user.totp_secret_enc), String(b.code ?? '').replace(/\s/g, ''), user.totp_last_step)
-      const fresh = step && await run(pool, 'update users set totp_last_step = $2 where id = $1 and totp_last_step < $2', user.id, step)
-      if (!fresh) {
-        byIp.fail()
-        throw new UserError('Ce compte demande un code à 6 chiffres valable. Ouvrez votre application de codes et recommencez.', 401)
-      }
-    }
-    byIp.clear()
+    const user = await signIn(req)
     await openSession(reply, user.id)
-    if (await newDevice(req, reply, user.id)) {
-      const text = `🔐 Connexion de ${user.name} depuis un nouvel appareil ou navigateur. Si ce n’est pas normal, changez son mot de passe.`
-      await (user.org_id ? notify(pool, user.org_id, text, 'Nouvelle connexion à votre compte') : notifyTeam(pool, 'Nouvelle connexion à l’équipe', text))
-    }
+    await greetDevice(req, reply, user)
     return reply.redirect(user.org_id ? '/app' : '/equipe')
   })
 

@@ -10,6 +10,7 @@ import { sha256, token } from '../crypto.ts'
 import { html, raw } from '../html.ts'
 import { amount, body, found, id, integer, text } from '../input.ts'
 import { badge, empty, field, flash, page, shell } from '../layout.ts'
+import { fromApp } from '../mobile.ts'
 import { whatsapp } from '../share.ts'
 import { VENDOR_TOTALS } from '../tickets.ts'
 
@@ -29,7 +30,7 @@ function read(req: FastifyRequest) {
   return [text(b, 'name', 'Nom', 60), phone, Math.round(pct * 100) / 100] as const
 }
 
-const get = async (req: FastifyRequest) => found(await one(pool, `${VENDOR_TOTALS} where v.id = $1 and v.org_id = $2`, id((req.params as any).id), req.org.id))
+export const getVendor = async (req: FastifyRequest) => found(await one(pool, `${VENDOR_TOTALS} where v.id = $1 and v.org_id = $2`, id((req.params as any).id), req.org.id))
 
 const balance = (v: Row, org: Row) => v.debt < 0 ? `${money(-v.debt, org as any)} d’avance` : money(v.debt, org as any)
 
@@ -56,7 +57,7 @@ export default async function (app: FastifyInstance) {
   })
 
   app.get('/app/vendeurs/:id', async (req, reply) => {
-    const v = await get(req)
+    const v = await getVendor(req)
     const org = req.org
     const u = org as any
     const [pays, sales] = await Promise.all([
@@ -91,9 +92,9 @@ export default async function (app: FastifyInstance) {
       <section class="card"><h2>Dernières ventes</h2>${sales.length ? html`<ul class="rows">${sales.map((s) => html`<li><div><b class="code">${s.code}</b><small>${s.plan} · ${s.router} · ${when(s.sold_at, s.timezone)}</small></div><span>${money(s.amount, u)}</span></li>`)}</ul>` : html`<p class="muted">Aucun ticket utilisé pour le moment.</p>`}</section>`)
   })
 
-  app.get('/app/vendeurs/:id/modifier', async (req, reply) => { const v = await get(req); return page(req, reply, `Modifier ${v.name}`, form(v)) })
+  app.get('/app/vendeurs/:id/modifier', async (req, reply) => { const v = await getVendor(req); return page(req, reply, `Modifier ${v.name}`, form(v)) })
   app.post('/app/vendeurs/:id/modifier', async (req, reply) => {
-    const v = await get(req)
+    const v = await getVendor(req)
     const next = read(req)
     await run(pool, 'update vendors set name = $2, phone = $3, commission_pct = $4 where id = $1', v.id, ...next)
     await log(pool, req.org.id, req.user.email, `Vendeur « ${v.name} » modifié${next[2] !== v.commission_pct ? ` : commission de ${v.commission_pct} % à ${next[2]} %` : ''}.`)
@@ -101,19 +102,20 @@ export default async function (app: FastifyInstance) {
     return reply.redirect(`/app/vendeurs/${v.id}`)
   })
   app.post('/app/vendeurs/:id/acces', async (req, reply) => {
-    const v = await get(req)
+    const v = await getVendor(req)
     if (!v.phone) throw new UserError('Ajoutez d’abord le numéro de téléphone du vendeur.')
     const t = token()
     await run(pool, `insert into vendor_invites (token_hash, vendor_id, expires_at) values ($1, $2, now() + interval '7 days')`, sha256(t), v.id)
     await log(pool, req.org.id, req.user.email, `Lien d’accès créé pour le vendeur « ${v.name} ».`)
     const link = `${config.webUrl}/vendeur/acces/${t}`
+    if (fromApp(req)) return { link, message: `Bonjour ${v.name}, voici votre accès pour vendre les tickets Wi-Fi de ${req.org.name} : ${link}` }
     return page(req, reply, `Accès de ${v.name}`, html`<section class="card"><p>Envoyez ce lien à ${v.name}. Il sert une fois et expire dans 7 jours. Le vendeur y choisit son mot de passe.</p>
       <pre class="cmd"><code>${link}</code></pre><div class="btns"><a class="btn" target="_blank" rel="noopener" href="${whatsapp(`Bonjour ${v.name}, voici votre accès pour vendre les tickets Wi-Fi de ${req.org.name} : ${link}`, v.phone)}">Envoyer par WhatsApp</a>
       <button class="btn quiet" type="button" data-copy=".cmd code">Copier le lien</button></div></section>
       <p class="muted">Ensuite, il se connecte sur ${config.webUrl}/vendeur avec son numéro +${v.phone}.</p><p><a href="/app/vendeurs/${v.id}">Revenir à la fiche</a></p>`)
   })
   app.post('/app/vendeurs/:id/suspendre', async (req, reply) => {
-    const v = await get(req)
+    const v = await getVendor(req)
     const on = body(req).on === '1'
     await run(pool, 'update vendors set suspended = $2 where id = $1', v.id, on)
     if (on) await run(pool, 'delete from vendor_sessions where vendor_id = $1', v.id)
@@ -122,7 +124,7 @@ export default async function (app: FastifyInstance) {
     return reply.redirect(`/app/vendeurs/${v.id}`)
   })
   app.post('/app/vendeurs/:id/droits', async (req, reply) => {
-    const v = await get(req)
+    const v = await getVendor(req)
     const b = body(req)
     const can = b.can === '1'
     const daily = String(b.daily ?? '').trim() ? integer(b, 'daily', 'Tickets par jour', 1, 1000) : null
@@ -133,7 +135,7 @@ export default async function (app: FastifyInstance) {
     return reply.redirect(`/app/vendeurs/${v.id}`)
   })
   app.post('/app/vendeurs/:id/retirer', async (req, reply) => {
-    const v = await get(req)
+    const v = await getVendor(req)
     if (v.stock_n) throw new UserError(`${v.name} a encore ${plural(v.stock_n, 'ticket')} en main. Reprenez-les ou supprimez-les d’abord.`)
     await run(pool, 'update vendors set archived_at = now(), pass_hash = null where id = $1', v.id)
     await run(pool, 'delete from vendor_sessions where vendor_id = $1', v.id)
@@ -143,7 +145,7 @@ export default async function (app: FastifyInstance) {
   })
 
   app.post('/app/vendeurs/:id/encaisser', async (req, reply) => {
-    const v = await get(req)
+    const v = await getVendor(req)
     const b = body(req)
     const sum = amount(b, 'amount', 'Montant reçu', req.org.decimals)
     if (!sum) throw new UserError('Le montant doit être supérieur à zéro.')
@@ -155,7 +157,7 @@ export default async function (app: FastifyInstance) {
     return reply.redirect(`/app/vendeurs/${v.id}/recus/${p.id}`)
   })
   app.post('/app/vendeurs/:id/versements/:pay/annuler', async (req, reply) => {
-    const v = await get(req)
+    const v = await getVendor(req)
     const p = found(await one(pool, 'update vendor_payments set cancelled_at = now() where id = $1 and vendor_id = $2 and cancelled_at is null returning amount', id((req.params as any).pay), v.id))
     await log(pool, req.org.id, req.user.email, `Versement de ${money(p.amount, req.org as any)} de ${v.name} annulé.`)
     flash(reply, 'Versement annulé.')
@@ -163,7 +165,7 @@ export default async function (app: FastifyInstance) {
   })
 
   app.get('/app/vendeurs/:id/recus/:pay', async (req, reply) => {
-    const v = await get(req)
+    const v = await getVendor(req)
     const p = found(await one(pool, 'select * from vendor_payments where id = $1 and vendor_id = $2', id((req.params as any).pay), v.id))
     const u = req.org as any
     // Solde juste après ce versement, pas le solde d'aujourd'hui.
