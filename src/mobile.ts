@@ -30,8 +30,9 @@ export async function once(req: FastifyRequest, reply: FastifyReply): Promise<un
     req.onceKey = key
     return
   }
-  const before = await one(pool, 'select reply from app_requests where key = $1', key)
-  if (!before?.reply) throw new UserError('Cette demande est déjà en cours. Actualisez l’écran avant de recommencer.', 409)
+  const before = await one(pool, `select reply, at < now() - interval '2 minutes' as stuck from app_requests where key = $1`, key)
+  // 425 : l'application réessaie toute seule. Sans fin connue après deux minutes (arrêt brutal), une personne doit vérifier.
+  if (!before?.reply) throw before?.stuck ? new UserError('On ne sait pas si cette demande a abouti. Vérifiez avant de recommencer.', 409) : new UserError('Cette demande est en cours.', 425)
   return reply.send(before.reply)
 }
 
