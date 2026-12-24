@@ -7,7 +7,7 @@ import { UserError } from '../errors.ts'
 import { duration, FOREVER, money, plural, roughly, when } from '../format.ts'
 import { html } from '../html.ts'
 import { body, found, id, query, text } from '../input.ts'
-import { badge, empty, field, flash, options, page } from '../layout.ts'
+import { badge, empty, field, flash, guideLink, options, page } from '../layout.ts'
 import { customerMessage, whatsapp } from '../share.ts'
 import { createCustomerTicket, recharge } from '../tickets.ts'
 
@@ -36,12 +36,12 @@ export default async function (app: FastifyInstance) {
     const search = (q.q ?? '').trim().toLowerCase().slice(0, 40)
     const all = await many(pool, `${LIST} order by t.expires_at nulls last, c.name limit 2000`, req.org.id)
     const add = html`<a class="btn" href="/app/clients/nouveau">Ajouter un client</a>`
-    if (!all.length) return page(req, reply, 'Clients', empty('Aucun client régulier', 'Donnez un identifiant permanent à vos habitués : vous le rechargez chaque semaine ou chaque mois, sans changer de code.', add))
+    if (!all.length) return page(req, reply, 'Clients réguliers', empty('Aucun client régulier', 'Donnez un identifiant permanent à vos habitués : vous le rechargez chaque semaine ou chaque mois, sans changer de code.', add))
     const due = all.filter((c) => c.status !== 'new' && c.duration_s < FOREVER && left(c) < 3 * 86400 && left(c) > -30 * 86400)
     const list = all.filter((c) => !search || [c.name, c.phone, c.code].some((x) => x.toLowerCase().includes(search)))
     const line = (c: Row, remind: boolean) => html`<li><div><a href="/app/clients/${c.id}"><b>${c.name}</b></a><small>${[c.code, c.plan, c.phone && `+${c.phone}`].filter(Boolean).join(' · ')}</small></div><div class="btns">${state(c)}
       ${remind ? html`<a class="btn quiet" target="_blank" rel="noopener" href="${whatsapp(`Bonjour ${c.name}, votre accès Wi-Fi « ${req.org.name} » ${left(c) > 0 ? `se termine le ${when(c.expires_at, c.timezone)}` : 'est terminé'}. Voulez-vous le recharger ? Votre identifiant reste ${c.code}.`, c.phone)}">Relancer</a>` : ''}</div></li>`
-    return page(req, reply, 'Clients', html`
+    return page(req, reply, 'Clients réguliers', html`${guideLink('clients')}
       ${due.length && !search ? html`<section class="card"><h2>À relancer <span class="muted">fin dans moins de 3 jours, ou passée depuis moins de 30</span></h2><ul class="rows">${due.slice(0, 50).map((c) => line(c, true))}</ul></section>` : ''}
       <form class="filters" method="get"><input name="q" type="search" value="${search}" placeholder="Nom, téléphone ou identifiant" aria-label="Chercher un client"><button class="btn quiet">Chercher</button></form>
       <section class="card"><h2>${plural(list.length, 'client')}</h2><ul class="rows">${list.map((c) => line(c, false))}</ul></section>`, add)

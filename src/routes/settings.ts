@@ -12,7 +12,7 @@ import { UserError } from '../errors.ts'
 import { money, plural, when } from '../format.ts'
 import { html, raw, type Raw } from '../html.ts'
 import { body, found, id, integer, query, text } from '../input.ts'
-import { badge, field, flash, options, page, pager } from '../layout.ts'
+import { badge, field, flash, options, guideLink, page, pager } from '../layout.ts'
 import { pushAll } from '../ops.ts'
 import { providers, providersFor } from '../payments.ts'
 import { telegramBot } from '../telegram.ts'
@@ -229,7 +229,7 @@ export default async function (app: FastifyInstance) {
         <label class="check"><input type="checkbox" name="enabled" value="1" ${a?.enabled ? raw('checked') : ''}><span>Ouvrir la vente en ligne avec ${providers[name]!.name}</span></label>
         <button class="btn">Vérifier et enregistrer</button></form></details>`
     }
-    return page(req, reply, 'Vente en ligne', html`
+    return page(req, reply, 'Vente en ligne', html`${guideLink('en-ligne')}
       <p>Vos clients paient par Mobile Money depuis la page de connexion et reçoivent leur code aussitôt. <b>L’argent arrive directement sur votre compte marchand</b> : ${config.appName} ne le touche jamais et ne prend aucune commission. Seuls les frais de votre prestataire s’appliquent.</p>
       ${names.length ? html`${names.map(card)}<section class="card">${field('Adresse de notification', html`<input readonly class="code" value="${config.publicUrl}/notifications/${o.webhook_key}">`, 'La même pour tous. À recopier dans le tableau de bord de chaque prestataire (« webhook » ou « callback »). Sans elle, un paiement est tout de même vérifié, un peu plus tard.')}</section>`
         : html`<section class="card"><h2>Pas encore disponible : ${countries[o.country]?.name}</h2><p>Aucun prestataire de paiement n’est branché pour ce pays. Les tickets imprimés et les vendeurs fonctionnent normalement.</p></section>`}

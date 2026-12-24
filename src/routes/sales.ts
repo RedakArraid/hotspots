@@ -58,7 +58,7 @@ export default async function (app: FastifyInstance) {
       <section class="card"><h2>Détail</h2><div class="scroll"><table><thead><tr><th>Date</th><th>Ticket</th><th>Forfait</th><th>Routeur</th><th>Vendu par</th><th class="n">Montant</th></tr></thead><tbody>
         ${list.slice(0, 50).map((s) => html`<tr><td>${when(s.sold_at, s.timezone)}</td><td class="code">${s.code}</td><td>${s.plan}</td><td>${s.router}</td><td>${s.vendor ?? CHANNEL[s.channel]}</td><td class="n">${money(s.amount, u)}</td></tr>`)}</tbody></table></div></section>${pager(params, pageNo, list.length > 50)}`
         : html`<p>Aucune vente sur cette période. Une vente apparaît à la première connexion d’un ticket.</p>`}`,
-    html`<div class="btns"><a class="btn quiet" href="/app/ventes/analyse">Analyse</a><a class="btn quiet" href="/app/ventes.pdf?${params}">PDF</a><a class="btn quiet" href="/app/ventes.xlsx?${params}">Excel</a></div>`)
+    html`<div class="btns"><a class="btn quiet" href="/app/ventes.pdf?${params}">PDF</a><a class="btn quiet" href="/app/ventes.xlsx?${params}">Excel</a></div>`)
   })
 
   const detail = (f: { args: readonly any[] }) => many(pool, `select to_char(s.sold_at at time zone r.timezone, 'YYYY-MM-DD HH24:MI') as at, t.code, p.name plan, r.name router, s.channel, v.name vendor, s.amount, s.commission ${FROM} order by s.sold_at limit 200000`, ...f.args)

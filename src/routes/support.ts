@@ -31,7 +31,7 @@ export default async function (app: FastifyInstance) {
       one(pool, `select count(*) filter (where kind = 'support') support, count(*) filter (where kind = 'service') service from support_requests where org_id = $1`, req.org.id),
     ])
     const allowed = req.org.support_until > new Date()
-    return page(req, reply, 'Aide', html`<p>Cherchez d’abord dans les <a href="/app/guides">guides</a> : première installation, MikhMon, ticket qui ne marche pas, coupures.</p>
+    return page(req, reply, 'Assistance', html`<p>Cherchez d’abord dans les <a href="/app/guides">guides</a> : première installation, MikhMon, ticket qui ne marche pas, coupures.</p>
       ${counts!.service ? html`<div class="pills"><a class="pill" href="/app/aide" ${kind === 'support' ? raw('aria-current="true"') : ''}>Questions <span class="cnt">${counts!.support}</span></a><a class="pill" href="/app/aide?type=service" ${kind === 'service' ? raw('aria-current="true"') : ''}>Services <span class="cnt">${counts!.service}</span></a></div>` : ''}
       ${list.length ? html`<section class="card"><h2>Vos demandes</h2><ul class="rows">${list.map((s) => html`<li><div><a href="/app/aide/${s.id}"><b>${s.subject}</b></a><small>${s.agent ? `Suivie par ${s.agent}` : 'Pas encore attribuée'} · ${when(s.updated_at, req.org.timezone)}</small></div>${STATUS[s.status]}</li>`)}</ul></section>` : ''}
       <form method="post" class="form card"><h2>Écrire à l’équipe</h2>${field('Sujet', html`<input name="subject" required maxlength="100">`)}${field('Message', html`<textarea name="body" rows="6" required maxlength="4000"></textarea>`)}<button class="btn">Envoyer</button></form>

@@ -8,7 +8,7 @@ import { many, one, pool, run, tx, type Row } from '../db.ts'
 import { UserError } from '../errors.ts'
 import { html, raw } from '../html.ts'
 import { body, found, id, ids, text } from '../input.ts'
-import { badge, field, flash, page } from '../layout.ts'
+import { badge, field, flash, guideLink, page } from '../layout.ts'
 import { mailReady, sendMail } from '../mail.ts'
 import { whatsapp } from '../share.ts'
 
@@ -32,7 +32,7 @@ export default async function (app: FastifyInstance) {
 
   app.get('/app/associes', async (req, reply) => {
     const [users, invites, routers] = await Promise.all([many(pool, 'select * from users where org_id = $1 order by id', req.org.id), many(pool, 'select * from user_invites where org_id = $1 and expires_at > now() order by expires_at', req.org.id), routersOf(req.org.id)])
-    return page(req, reply, 'Associés', html`<p>Donnez à chacun son propre accès : le journal dit alors qui a fait quoi. Pour un vendeur, ouvrez plutôt son accès depuis la page <a href="/app/vendeurs">Vendeurs</a>.</p>
+    return page(req, reply, 'Associés', html`${guideLink('associes')}<p>Donnez à chacun son propre accès : le journal dit alors qui a fait quoi. Pour un vendeur, ouvrez plutôt son accès depuis la page <a href="/app/vendeurs">Vendeurs</a>.</p>
       <section class="card"><ul class="rows">${users.map((u) => html`<li><div><b>${u.name}</b>${u.id === req.user.id ? ' (vous)' : ''}<small>${u.email}${place(u, routers)}${u.totp_enabled ? ' · double vérification' : ''}</small></div><div class="btns">${badge('off', ROLES[u.role]![0])}${u.id === req.user.id ? '' : html`<a class="btn quiet" href="/app/associes/${u.id}">Modifier</a>`}</div></li>`)}
         ${invites.map((i) => html`<li><div><b>${i.email}</b><small>Invitation envoyée${place(i, routers)}</small></div><div class="btns">${badge('wait', ROLES[i.role]![0])}<form method="post" action="/app/associes/annuler"><input type="hidden" name="email" value="${i.email}"><button class="linkish">Annuler</button></form></div></li>`)}</ul></section>
       <form method="post" class="form card"><h2>Inviter une personne</h2>${field('Son adresse e-mail', html`<input name="email" type="email" required maxlength="200">`)}${rights(routers)}<button class="btn">Créer l’invitation</button></form>`)

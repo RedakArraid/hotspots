@@ -33,5 +33,5 @@ export function trim(u: Row, here: string, page: string): string {
   if (u.role === 'owner' || !u.org_id) return page
   return page
     .replace(/<a\b([^>]*?)\bhref="(\/app[^"#?]*)([^"]*)"([^>]*)>(.*?)<\/a>/gs, (all, before, path, _rest, after, label) => may(u, path) ? all : /\bbtn\b/.test(before + after) ? '' : label)
-    .replace(/<form\b([^>]*)>.*?<\/form>/gs, (all, attrs) => !/method="post"/.test(attrs) || may(u, /action="(\/app[^"?]*)/.exec(attrs)?.[1] ?? here, true) ? all : all.replace(/<button\b(?![^>]*type="button")[^>]*>.*?<\/button>/gs, ''))
+    .replace(/<form\b([^>]*)>.*?<\/form>/gs, (all, attrs) => !/method="post"/.test(attrs) || may(u, /action="(\/app[^"?]*)/.exec(attrs)?.[1] ?? here, true) ? all : all.replace(/<button\b(?![^>]*type="button")[^>]*>.*?<\/button>/gs, '').replace('</form>', /class="form/.test(attrs) ? '<p class="muted">Votre accès ne permet pas de modifier.</p></form>' : '</form>'))
 }

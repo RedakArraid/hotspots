@@ -11,6 +11,16 @@ export function flash(reply: FastifyReply, message: string): void {
   reply.setCookie('wz_flash', message, { path: '/', httpOnly: true, sameSite: 'lax', secure, maxAge: 60 })
 }
 
+/** Un tableau d'au moins quatre colonnes devient une suite de fiches sur un téléphone : chaque case y porte le nom de sa colonne. */
+const stack = (s: string) => s.replace(/<table>(\s*<thead>.*?<\/thead>)(.*?)<\/table>/gs, (all, head: string, rest: string) => {
+  const names = [...head.matchAll(/<th\b[^>]*>(.*?)<\/th>/gs)].map((m) => m[1]!.replace(/<[^>]*>/g, '').trim())
+  if (names.length < 4) return all
+  return `<table class="stack">${head}${rest.replace(/<tr\b[^>]*>.*?<\/tr>/gs, (tr) => {
+    let i = 0
+    return tr.replace(/<td\b/g, () => { const name = names[i++]; return name ? `<td data-label="${name.replaceAll('"', '&#34;')}"` : '<td' })
+  })}</table>`
+})
+
 /** Page HTML complète, sans menu. */
 export function shell(title: string, main: Raw, bodyClass = '', theme = 'auto'): string {
   return `<!doctype html><html lang="fr" data-theme="${theme}"><head><meta charset="utf-8">
@@ -21,7 +31,7 @@ export function shell(title: string, main: Raw, bodyClass = '', theme = 'auto'):
 <link rel="icon" href="/public/icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/public/style.css?${VERSION}">
 <script src="/public/app.js?${VERSION}" defer></script></head>
-<body class="${bodyClass}">${main}</body></html>`
+<body class="${bodyClass}">${stack(String(main))}</body></html>`
 }
 
 const ICON: Record<string, string> = {

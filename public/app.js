@@ -132,3 +132,9 @@ if (poll) every(4000, async () => {
   const s = await (await fetch(poll.dataset.poll)).json()
   if (s.state !== poll.dataset.state) location.reload()
 })
+
+// Sur un écran étroit, l'onglet ouvert reste visible dans la rangée.
+{
+  const row = document.querySelector('.section-tabs'), open = row?.querySelector('[aria-current]')
+  if (open) row.scrollLeft = open.offsetLeft - row.offsetLeft - (row.clientWidth - open.offsetWidth) / 2
+}

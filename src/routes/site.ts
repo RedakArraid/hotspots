@@ -23,7 +23,7 @@ export default async function (app: FastifyInstance) {
     if (await currentUser(req)) return reply.redirect('/app')
     const p = await platform()
     return reply.type('text/html').send(site('Gérer une zone Wi-Fi MikroTik', html`
-      <section class="lead"><div><h1>Vendez vos tickets Wi-Fi et sachez où va l’argent.</h1>
+      <section class="lead"><div><h1>Vendez vos tickets <span class="nowrap">Wi-Fi</span> et sachez où va l’argent.</h1>
         <p>${config.appName} relie vos routeurs MikroTik, crée vos tickets et tient les comptes de chaque vendeur.</p>
         <div class="btns">${start}${p.demo ? html`<a class="btn quiet" href="/demo">Voir la démo</a>` : ''}</div>
         <p class="muted">${config.trialDays ? `${config.trialDays} jours d’essai gratuit, sans carte ni engagement.` : 'Sans engagement.'}</p></div>

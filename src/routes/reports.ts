@@ -61,8 +61,7 @@ export default async function (app: FastifyInstance) {
         ${DAYS.map((name, d) => html`<tr><th>${name}</th>${Array.from({ length: 24 }, (_, h) => { const v = cell(d + 1, h); return html`<td style="--v:${(v / top).toFixed(2)}" title="${name}, ${h} h : ${Math.round(v)}">${v >= 0.5 ? Math.round(v) : ''}</td>` })}</tr>`)}</tbody></table></div>` : html`<p class="muted">Les relevés commencent dès qu’un routeur est relié.</p>`}</section>
       <section class="card"><h2>Fidélité <span class="muted">60 derniers jours</span></h2>${people.people ? html`<p><b>${plural(people.back, 'appareil')}</b> sur ${people.people.toLocaleString('fr-FR')} ${people.back > 1 ? 'sont revenus' : 'est revenu'} acheter au moins un second ticket (${Math.round(people.back / people.people * 100)} %).</p>
         ${loyal.length ? html`<table><thead><tr><th>Appareil</th><th class="n">Tickets</th><th class="n">Dépensé</th></tr></thead><tbody>${loyal.map((l) => html`<tr><td class="code"><a href="/app/tickets?q=${l.mac}">${l.mac}</a></td><td class="n">${l.n}</td><td class="n">${money(l.amount, u)}</td></tr>`)}</tbody></table>` : ''}
-        <p class="muted">Certains téléphones changent d’adresse d’un réseau à l’autre : le vrai chiffre peut être plus haut.</p>` : html`<p class="muted">Pas encore assez de connexions.</p>`}</section>`,
-    html`<a class="btn quiet" href="/app/ventes">Détail des ventes</a>`)
+        <p class="muted">Certains téléphones changent d’adresse d’un réseau à l’autre : le vrai chiffre peut être plus haut.</p>` : html`<p class="muted">Pas encore assez de connexions.</p>`}</section>`)
   })
 
   app.post('/app/ventes/depenses', async (req, reply) => {

@@ -6,7 +6,7 @@ import { UserError } from '../errors.ts'
 import { duration, FOREVER, money, plural, speed } from '../format.ts'
 import { html, raw } from '../html.ts'
 import { amount, body, found, id, integer, text } from '../input.ts'
-import { badge, empty, field, flash, options, page } from '../layout.ts'
+import { badge, empty, field, flash, options, guideLink, page } from '../layout.ts'
 import { planLine, pushAll } from '../ops.ts'
 
 export const UNITS: [number, string][] = [[60, 'minutes'], [3600, 'heures'], [86400, 'jours']]
@@ -22,7 +22,7 @@ const form = (org: Row, p?: Row) => {
   const unit = p ? unitOf(p.duration_s) : 3600
   return html`<form method="post" class="form card">
     ${field('Nom', html`<input name="name" value="${p?.name ?? ''}" required maxlength="40" placeholder="Journée">`)}
-    ${field(`Prix (${org.currency})`, html`<input name="price" inputmode="decimal" value="${p ? p.price / 10 ** org.decimals : ''}" required>`, p ? 'Le nouveau prix vaut pour les prochains tickets. Ceux déjà créés gardent le leur.' : undefined)}
+    ${field(`Prix (${org.currency})`, html`<input name="price" inputmode="decimal" value="${p ? p.price / 10 ** org.decimals : ''}" required>`, p ? '0 pour un forfait gratuit. Le nouveau prix vaut pour les prochains tickets. Ceux déjà créés gardent le leur.' : '0 pour un forfait gratuit.')}
     <fieldset class="pair"><legend>Durée</legend><input name="duration" aria-label="Nombre" inputmode="numeric" value="${p ? p.duration_s / unit : '24'}"><select name="unit" aria-label="Unité">${options(CHOICES, unit)}</select>
       <small>Elle démarre à la première connexion et court même si le client se déconnecte. Sans limite de temps, fixez plutôt un volume maximum.</small></fieldset>
     ${field('Vitesse prédéfinie', html`<select data-speed-preset>${options(SPEEDS, p ? `${p.down_kbps / 1000}/${p.up_kbps / 1000}` : '5/2')}</select>`, 'Remplit les deux champs suivants, que vous pouvez ajuster.')}
@@ -65,7 +65,7 @@ export default async function (app: FastifyInstance) {
     const all = await many(pool, 'select * from plans where org_id = $1 order by price, id', req.org.id)
     const list = all.filter((p) => !p.archived_at), gone = all.filter((p) => p.archived_at)
     const add = html`<a class="btn" href="/app/forfaits/nouveau">Créer un forfait</a>`
-    return page(req, reply, 'Forfaits', html`${list.length ? html`<div class="plans">${list.map((p) => html`<a class="ticket" href="/app/forfaits/${p.id}">
+    return page(req, reply, 'Forfaits', html`${guideLink('forfaits')}${list.length ? html`<div class="plans">${list.map((p) => html`<a class="ticket" href="/app/forfaits/${p.id}">
       <strong>${money(p.price, req.org as any)}</strong><b>${p.name}</b><span>${duration(p.duration_s)} · ${speed(p.down_kbps)}</span>
       <span>${plural(p.devices, 'appareil')}${p.quota_mb ? ` · ${p.quota_mb.toLocaleString('fr-FR')} Mo` : ''}</span>${p.lock_device ? html`<span>Un seul téléphone</span>` : ''}${p.online ? badge('off', 'Aussi en ligne') : ''}</a>`)}</div>`
       : empty('Aucun forfait', 'Un forfait fixe le prix, la durée et la vitesse des tickets que vous vendez.', add)}

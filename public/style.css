@@ -294,3 +294,61 @@ input[type=radio] { width: 20px; height: 20px; flex: none; margin: 0; accent-col
 @page roll { size: 58mm auto; margin: 2mm; } .roll .sheet { page: roll; }
 
 .rows + .filters { margin-top: 16px }
+
+/* Adaptation aux écrans. Téléphone jusqu'à 600 px, tablette jusqu'à 1100 px, grand écran à partir de 1800 px. */
+.app, .gate { min-height: 100dvh; }
+table .code { overflow-wrap: anywhere; } .nowrap { white-space: nowrap; } .rows + .form { margin-top: 22px; }
+.pair > *, .field > * { min-width: 0; }
+
+/* Au doigt : zones plus hautes, et 16 px dans les champs pour que l'iPhone ne zoome pas. */
+@media (pointer: coarse), (max-width: 860px) {
+  input, select, textarea, .top-search input { font-size: 16px; }
+  .btn { min-height: 44px; } .btn.small, .quick-actions .btn, .top-cta { min-height: 40px; }
+  .pill { min-height: 40px; } .linkish, details > summary, .copy-mini { min-height: 36px; padding-top: 7px; padding-bottom: 7px; }
+  .guide-pill { min-height: 34px; } .bell { width: 42px; height: 42px; }
+  .section-tabs a { padding: 11px 14px 13px; } .acts { gap: 8px 16px; } .acts a { padding: 7px 0; }
+  input[type=checkbox], input[type=radio] { width: 22px; height: 22px; }
+}
+
+/* Tablette : le menu garde toutes ses entrées, en colonne étroite. */
+@media (min-width: 861px) and (max-width: 1100px) {
+  .side { width: 104px; padding: 16px 8px 12px; } .side .brand { padding: 0 0 16px; justify-content: center; } .side .brand > span:last-child { display: none; }
+  .links a { flex-direction: column; gap: 4px; padding: 9px 4px; font-size: .78rem; text-align: center; }
+  .links .count { margin: 0; } .who { padding: 12px 2px 0; text-align: center; font-size: .78rem; } .who-name { overflow-wrap: anywhere; } .who a, .who .linkish { text-align: center; font-size: .78rem; } .who .linkish { width: 100%; }
+  .app main { margin-left: 104px; }
+}
+
+@media (max-width: 600px) {
+  .card { padding: 16px 14px; } .hero { padding: 18px 16px; } .today dl { padding: 12px 16px; }
+  .head h1 { font-size: 1.5rem; overflow-wrap: anywhere; min-width: 0; }
+  .filters { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } .filters > * { width: 100%; min-width: 0; }
+  .filters input[type=search], .filters > .btn, .filters > a, .filters > input:not([type=time]) { grid-column: 1 / -1; } .filters label { display: grid; gap: 4px; }
+  .filters input, .filters select { width: 100%; } .filters select:only-of-type { grid-column: 1 / -1; }
+  .rows li { flex-wrap: wrap; gap: 8px 14px; } .rows li > div:first-child { flex: 1 1 55%; overflow-wrap: anywhere; }
+  .stock-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 136px), 1fr)); gap: 10px; } .stock-card { padding: 12px; }
+  .editor iframe { height: 560px; } .stub.big strong { font-size: clamp(1.4rem, 8vw, 2.3rem); overflow-wrap: anywhere; } .receipt { padding: 20px 16px; }
+  .toolbar { padding: 12px 14px; }
+}
+@media (max-width: 380px) { .receipt .facts { grid-template-columns: 1fr; } .tabs a, .tabs button { font-size: .66rem; } .top nav { gap: 14px; } }
+
+/* Tableaux en fiches */
+@media screen and (max-width: 700px) {
+  .stack, .stack tbody, .stack tr, .stack td { display: block; } .stack thead { display: none; }
+  .stack thead:has(input) { display: block; } .stack thead:has(input) :is(tr, th:has(input)) { display: flex; gap: 10px; align-items: center; padding: 0 0 10px; border: 0; } .stack thead:has(input) th:not(:has(input)) { display: none; }
+  .stack th:has(input)::after { content: 'Tout cocher'; text-transform: none; }
+  .stack tr { padding: 12px 0; border-top: 1px solid var(--line); } .stack tbody tr:first-child { border-top: 0; padding-top: 0; }
+  .stack tbody td { display: flex; flex-wrap: wrap; gap: 0 14px; align-items: baseline; justify-content: flex-end; border: 0; padding: 3px 0; text-align: right; white-space: normal; }
+  .stack td:empty { display: none; } .stack td::before { content: attr(data-label); color: var(--muted); font: 400 .85rem system-ui, sans-serif; text-align: left; flex: none; margin-right: auto; } .stack td:not([data-label])::before { content: none; }
+  .stack td.acts { justify-content: flex-start; padding-top: 6px; }
+}
+
+/* Téléphone couché : la barre du bas laisse de la place. */
+@media (max-height: 480px) and (max-width: 860px) {
+  .tabs, .tabs.show { height: 48px; } .tabs a, .tabs button, .tabs.show a { grid-template-columns: auto auto; gap: 7px; align-items: center; justify-content: center; } .side { inset: 0 0 48px; } .app main { padding-bottom: 72px; }
+  .links { grid-template-columns: 1fr 1fr; }
+}
+@media (max-height: 480px) and (min-width: 861px) { .side { padding-top: 10px; } .side .brand { padding-bottom: 8px; } .links a { padding-top: 6px; padding-bottom: 6px; } }
+
+@media (min-width: 1800px) {
+  body { font-size: 16px; } .side { width: 264px; } .app main { margin-left: max(264px, calc((100vw - 1496px) / 2)); max-width: 1760px; } .bars { height: 220px; } .site { max-width: 1240px; } .form { max-width: 640px; }
+}

@@ -59,6 +59,14 @@ test('page Tickets : stock par forfait, états comptés et filtres', async () =>
   assert.match((await awa.go('/app/tickets?vue=lots')).text, /Lots créés.*9 restants/s)
 })
 
+test('sur téléphone, chaque case d’un grand tableau porte le nom de sa colonne', async () => {
+  const { text } = await awa.go('/app/tickets')
+  assert.match(text, /<table class="stack">/)
+  const names = [...text.match(/<thead>.*?<\/thead>/s)![0].matchAll(/<th\b[^>]*>(.*?)<\/th>/gs)].map((m) => m[1]!.replace(/<[^>]*>/g, '').trim())
+  const cells = [...text.match(/<tbody>.*?<\/tr>/s)![0].matchAll(/<td\b(?: data-label="([^"]*)")?/g)].map((m) => m[1] ?? '')
+  assert.deepEqual(cells, names)
+})
+
 test('vendeurs : recherche et filtre par statut', async () => {
   for (const [name, phone] of [['Koffi', '0701020304'], ['Mariam', '0701020305']]) await awa.go('/app/vendeurs/nouveau', { name: name!, phone: phone!, commission: '10' })
   assert.match((await awa.go('/app/vendeurs?q=mari')).text, /Mariam/)

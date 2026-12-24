@@ -17,7 +17,7 @@ import { VENDOR_TOTALS } from '../tickets.ts'
 
 const form = (v?: Row) => html`<form method="post" class="form card">
   ${field('Nom', html`<input name="name" value="${v?.name ?? ''}" required maxlength="60">`)}
-  ${field('Téléphone', html`<input name="phone" type="tel" value="${v?.phone ? `+${v.phone}` : ''}">`, 'Facultatif : sert au rappel WhatsApp.')}
+  ${field('Téléphone', html`<input name="phone" type="tel" value="${v?.phone ? `+${v.phone}` : ''}">`, 'Facultatif : sert au rappel WhatsApp, et à son accès pour vendre depuis son téléphone.')}
   ${field('Commission (%)', html`<input name="commission" inputmode="decimal" value="${v?.commission_pct ?? 0}" required>`, 'La part que le vendeur garde sur chaque ticket. Un changement vaut pour les prochaines ventes.')}
   <button class="btn">Enregistrer</button></form>`
 
@@ -34,6 +34,8 @@ function read(req: FastifyRequest) {
 export const getVendor = async (req: FastifyRequest) => found(await one(pool, `${VENDOR_TOTALS} where v.id = $1 and v.org_id = $2`, id((req.params as any).id), req.org.id))
 
 const balance = (v: Row, org: Row) => v.debt < 0 ? `${money(-v.debt, org as any)} d’avance` : money(v.debt, org as any)
+
+const reminder = (org: Row, v: Row) => `Bonjour ${v.name}, vous devez ${money(v.debt, org as any)} à ${org.name} pour ${plural(v.sold_n, 'ticket vendu', 'tickets vendus')}. Merci de passer régler.`
 
 const SHOW: Record<string, [string, (v: Row) => boolean]> = {
   '': ['Tous les vendeurs', () => true], dette: ['Qui doivent de l’argent', (v) => v.debt > 0], actifs: ['Actifs', (v) => !v.suspended && !v.archived_at], suspendus: ['Suspendus', (v) => v.suspended],
@@ -52,10 +54,10 @@ export default async function (app: FastifyInstance) {
     const add = may(req.user, '/app/vendeurs/nouveau', true) ? html`<a class="btn" href="/app/vendeurs/nouveau">Ajouter un vendeur</a>` : undefined
     if (!all.length) return page(req, reply, 'Vendeurs', html`${guideLink('vendeurs')}${empty('Aucun vendeur', 'Confiez des tickets à un vendeur : sa dette se calcule toute seule, à chaque ticket utilisé.', add)}`)
     const debtors = all.filter((v) => v.debt > 0)
-    return page(req, reply, 'Vendeurs', html`<section class="card kpi"><div><span class="kpi-label">À encaisser</span><strong>${money(debtors.reduce((n, v) => n + v.debt, 0), u)}</strong><br><small>${plural(debtors.length, 'vendeur')} sur ${all.length}</small></div></section>
+    return page(req, reply, 'Vendeurs', html`${guideLink('vendeurs')}<section class="card kpi"><div><span class="kpi-label">À encaisser</span><strong>${money(debtors.reduce((n, v) => n + v.debt, 0), u)}</strong><br><small>${plural(debtors.length, 'vendeur')} sur ${all.length}</small></div></section>
       <form class="filters" method="get"><input name="q" type="search" value="${search}" placeholder="Nom ou téléphone" aria-label="Chercher un vendeur"><select name="statut" aria-label="Statut">${options(Object.entries(SHOW).map(([k, v]) => [k, v[0]] as [string, string]), status)}</select><button class="btn quiet">Filtrer</button>${search || status ? html`<a href="/app/vendeurs">Effacer les filtres</a>` : ''}</form>
-      ${list.length ? html`<section class="card"><div class="scroll"><table><thead><tr><th>Vendeur</th><th class="n">Doit</th><th class="n">Tickets en main</th><th class="n">Vendu</th><th class="n">Commission</th><th class="n">Versé</th></tr></thead><tbody>
-      ${list.map((v) => html`<tr><td><a href="/app/vendeurs/${v.id}"><b>${v.name}</b></a>${v.archived_at ? html` <small>retiré</small>` : v.suspended ? html` <small>suspendu</small>` : ''}</td><td class="n"><b>${balance(v, req.org)}</b></td><td class="n">${v.stock_n}</td><td class="n">${money(v.sold, u)}</td><td class="n">${money(v.commission, u)}</td><td class="n">${money(v.paid, u)}</td></tr>`)}
+      ${list.length ? html`<section class="card"><div class="scroll"><table><thead><tr><th>Vendeur</th><th class="n">Doit</th><th class="n">Tickets en main</th><th class="n">Vendu</th><th class="n">Commission</th><th class="n">Versé</th><th></th></tr></thead><tbody>
+      ${list.map((v) => html`<tr><td><a href="/app/vendeurs/${v.id}"><b>${v.name}</b></a>${v.phone ? html`<br><small>+${v.phone}</small>` : ''}${v.archived_at ? html` <small>retiré</small>` : v.suspended ? html` <small>suspendu</small>` : ''}</td><td class="n"><b>${balance(v, req.org)}</b></td><td class="n">${v.stock_n}</td><td class="n">${money(v.sold, u)}</td><td class="n">${money(v.commission, u)}</td><td class="n">${money(v.paid, u)}</td><td class="acts">${v.debt > 0 && v.phone ? html`<a target="_blank" rel="noopener" href="${whatsapp(reminder(req.org, v), v.phone)}">Relancer</a>` : ''}${v.debt > 0 && may(req.user, `/app/vendeurs/${v.id}/encaisser`, true) ? html` <a href="/app/vendeurs/${v.id}#encaisser">Encaisser</a>` : ''}</td></tr>`)}
       </tbody></table></div></section>` : html`<p>Aucun vendeur ne correspond.</p>`}<p class="muted">Une vente compte à la première connexion du ticket. Le vendeur ne peut donc ni l’oublier ni la cacher.</p>`, add)
   })
 
@@ -76,17 +78,16 @@ export default async function (app: FastifyInstance) {
       many(pool, `select s.sold_at, s.amount, s.commission, p.name plan, t.code, r.name router, r.timezone from sales s join plans p on p.id = s.plan_id join tickets t on t.id = s.ticket_id join routers r on r.id = s.router_id
         where s.vendor_id = $1 order by s.sold_at desc limit 20`, v.id),
     ])
-    const reminder = `Bonjour ${v.name}, vous devez ${money(v.debt, u)} à ${org.name} pour ${plural(v.sold_n, 'ticket vendu', 'tickets vendus')}. Merci de passer régler.`
     return page(req, reply, v.name, html`
       <section class="today"><div class="hero"><span>${v.debt < 0 ? 'Avance du vendeur' : 'Doit'}</span><strong>${money(Math.abs(v.debt), u)}</strong>
         <p>${plural(v.sold_n, 'ticket vendu', 'tickets vendus')} : ${money(v.sold, u)}, moins ${money(v.commission, u)} de commission et ${money(v.paid, u)} versés</p></div>
         <dl><div><dt>Tickets en main</dt><dd><a href="/app/tickets?vendeur=${v.id}&etat=new">${v.stock_n}</a></dd></div><div><dt>Leur valeur</dt><dd>${money(v.stock, u)}</dd></div><div><dt>Commission</dt><dd>${v.commission_pct.toLocaleString('fr-FR')} %</dd></div></dl></section>
-      <div class="two"><form method="post" action="/app/vendeurs/${v.id}/encaisser" class="form card"><h2>Encaisser</h2>
+      <div class="two"><form method="post" action="/app/vendeurs/${v.id}/encaisser" class="form card" id="encaisser"><h2>Encaisser</h2>
         ${field(`Montant reçu (${org.currency})`, html`<input name="amount" inputmode="decimal" required value="${v.debt > 0 ? v.debt / 10 ** org.decimals : ''}">`)}
         ${field('Note', html`<input name="note" maxlength="120" placeholder="Espèces">`)}
         <button class="btn">Enregistrer le versement</button></form>
         <section class="card"><h2>Actions</h2><div class="btns">
-        ${v.phone && v.debt > 0 ? html`<a class="btn quiet" target="_blank" rel="noopener" href="${whatsapp(reminder, v.phone)}">Rappeler sur WhatsApp</a>` : ''}
+        ${v.phone && v.debt > 0 ? html`<a class="btn quiet" target="_blank" rel="noopener" href="${whatsapp(reminder(org, v), v.phone)}">Rappeler sur WhatsApp</a>` : ''}
         <a class="btn quiet" href="/app/tickets/nouveau?vendeur=${v.id}">Confier un nouveau lot</a><a class="btn quiet" href="/app/vendeurs/${v.id}/modifier">Modifier</a>
         ${v.archived_at ? '' : html`<form method="post" action="/app/vendeurs/${v.id}/retirer" data-confirm="Retirer ${v.name} ? Son historique est conservé."><button class="btn danger">Retirer</button></form>`}</div></section></div>
       ${v.archived_at ? '' : html`<section class="card"><h2>Accès depuis son téléphone ${v.suspended ? badge('bad', 'Suspendu') : v.pass_hash ? badge('ok', 'Actif') : badge('off', 'Pas encore donné')}</h2>

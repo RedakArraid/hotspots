@@ -34,7 +34,7 @@ export async function demoUser(): Promise<Row> {
             case when random() < 0.7 then ($4::bigint[])[1 + floor(random() * 3)::int] end v from generate_series(1, 1500) i) x join plans p on p.id = x.pid where at < now()
         on conflict do nothing returning *)
       insert into sales (org_id, router_id, plan_id, vendor_id, ticket_id, channel, amount, commission, sold_at)
-      select org_id, router_id, plan_id, vendor_id, id, case when vendor_id is null then 'direct' else 'vendor' end, price, case when vendor_id is null then 0 else price / 10 end, activated_at from made`,
+      select org_id, router_id, plan_id, vendor_id, id, case when vendor_id is not null then 'vendor' when id % 3 = 0 then 'online' else 'direct' end, price, case when vendor_id is null then 0 else price / 10 end, activated_at from made`,
     org.id, routers.map((r) => r.id), plans.map((p) => p.id), vendors.map((v) => v.id))
     for (const v of vendors) await run(db, `insert into vendor_payments (org_id, vendor_id, amount, note, created_at)
       select $1, $2, greatest(1, sum(amount - commission) * 9 / 10), 'Versement', now() - interval '2 days' from sales where vendor_id = $2`, org.id, v.id)

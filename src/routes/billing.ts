@@ -7,7 +7,7 @@ import { UserError } from '../errors.ts'
 import { day, money, plural } from '../format.ts'
 import { html } from '../html.ts'
 import { body, found, integer, query } from '../input.ts'
-import { badge, page } from '../layout.ts'
+import { badge, guideLink, page } from '../layout.ts'
 
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
 const STATUS: Record<string, ReturnType<typeof badge>> = {
@@ -29,7 +29,7 @@ export default async function (app: FastifyInstance) {
     const asked = Number(query(req).routeurs)
     const n = Number.isInteger(asked) && asked >= least && asked <= 1000 ? asked : Math.max(least, o.billed ? o.max_routers : 1)
     const online = price && payableOnline(p, o.country)
-    return page(req, reply, 'Abonnement', html`
+    return page(req, reply, 'Abonnement', html`${guideLink('abonnement')}
       <section class="today"><div class="hero"><span>${o.unpaid ? 'Terminé le' : o.paid_until ? 'Valable jusqu’au' : 'Votre abonnement'}</span><strong>${o.paid_until ? day(o.paid_until, 'UTC') : 'Sans limite'}</strong>
         <p>${o.unpaid ? 'Vos tickets déjà créés fonctionnent. La création de tickets et la vente en ligne sont arrêtées.' : o.billed || !o.paid_until ? '' : 'Période d’essai gratuite.'}</p></div>
         <dl><div><dt>Routeurs utilisés</dt><dd>${used!.n} sur ${o.max_routers}</dd></div>${price ? html`<div><dt>Prix par routeur</dt><dd>${money(price.per_router, u)} par mois</dd></div>` : ''}<div><dt>Commission sur vos ventes</dt><dd>0 %</dd></div></dl></section>
