@@ -23,6 +23,23 @@ services:
       traefik.http.middlewares.wifizone-www.redirectregex.regex: ^https://www\.([^/]+)(.*)
       traefik.http.middlewares.wifizone-www.redirectregex.replacement: https://$${1}$${2}
       traefik.http.middlewares.wifizone-www.redirectregex.permanent: "true"
+      # api.DOMAINE/v1/… : l'API seule. Tout autre chemin répond 404, le site reste sur l'adresse principale.
+      traefik.http.routers.wifizone-api.rule: Host(`api.${DOMAIN}`) && PathRegexp(`^/v1(/|$$)`)
+      traefik.http.routers.wifizone-api.priority: "100"
+      traefik.http.routers.wifizone-api.entrypoints: websecure
+      traefik.http.routers.wifizone-api.service: wifizone
+      traefik.http.routers.wifizone-api.tls.certresolver: letsencrypt
+      traefik.http.routers.wifizone-api.middlewares: wifizone-hsts,wifizone-compress,wifizone-api
+      traefik.http.middlewares.wifizone-api.replacepathregex.regex: ^/v1(.*)
+      traefik.http.middlewares.wifizone-api.replacepathregex.replacement: /api/v1$${1}
+      # Les actions passent par les mêmes adresses que le site, avec le jeton de l'API : /v1/app/… devient /app/…
+      traefik.http.routers.wifizone-api-actions.rule: Host(`api.${DOMAIN}`) && Method(`POST`) && HeaderRegexp(`Authorization`, `^Bearer `) && PathRegexp(`^/v1/(app/|vendeur/(vendre$$|creer$$|tickets/))`)
+      traefik.http.routers.wifizone-api-actions.priority: "200"
+      traefik.http.routers.wifizone-api-actions.entrypoints: websecure
+      traefik.http.routers.wifizone-api-actions.service: wifizone
+      traefik.http.routers.wifizone-api-actions.tls.certresolver: letsencrypt
+      traefik.http.routers.wifizone-api-actions.middlewares: wifizone-hsts,wifizone-compress,wifizone-api-actions
+      traefik.http.middlewares.wifizone-api-actions.stripprefix.prefixes: /v1
   # Traefik fait déjà ce travail : Caddy ne démarre pas.
   caddy:
     profiles: [sans-traefik]

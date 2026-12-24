@@ -45,7 +45,7 @@ docker compose exec app node scripts/admin.ts vous@exemple.com "Votre nom"
 
 La dernière commande affiche un lien pour choisir le mot de passe de l'équipe. Le certificat HTTPS est obtenu automatiquement.
 
-**Serveur partagé avec d'autres sites, où Traefik tient déjà les ports 80 et 443 :** `./deploy/install.sh https://mondomaine.com traefik`. Le réseau Docker `traefik-public` et le fournisseur de certificats `letsencrypt` doivent exister ; sinon, adaptez `docker-compose.traefik.yml`.
+**Serveur partagé avec d'autres sites, où Traefik tient déjà les ports 80 et 443 :** `./deploy/install.sh https://mondomaine.com traefik`. Le réseau Docker `traefik-public` et le fournisseur de certificats `letsencrypt` doivent exister ; sinon, adaptez `docker-compose.traefik.yml`. Faites aussi pointer `www` et `api` vers le serveur : l’API répond sur `https://api.mondomaine.com/v1`.
 
 **Comptes de test**, un par rôle : `docker compose exec app node scripts/comptes-test.ts`. Fermez-les avant d'ouvrir au public avec la même commande suivie de `--fermer`.
 
